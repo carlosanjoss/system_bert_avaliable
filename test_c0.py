@@ -63,7 +63,6 @@ class NormalizationTests(unittest.TestCase):
             [
                 ["id", "texto", "text_normalized"],
                 ["1", raw, norm],
-                ["2", "  ", " "],
                 ["3", "Olá!", "Olá!"],
             ],
         )
@@ -93,6 +92,30 @@ class NormalizationTests(unittest.TestCase):
             self.assertEqual(self.execute([2, 4])["completed"], [0, 1, 2, 4])
         self.assertEqual(received, {1: [norm, "Olá!"], 2: [norm], 4: [norm]})
         self.assertEqual(self.download()[0].count("text_normalized"), 1)
+
+    def test_mentions(self):
+        for raw, expected in [
+            ("oi@João-abc.23!", "oi<USER>!"),
+            ("@ana@bia.silva.", "<USER><USER>."),
+            ("@@José_123, texto.@ação", "<USER>, texto.<USER>"),
+            ("＠\u200bCanal-09 e @ma\u200bria", "<USER> e <USER>"),
+            ("@Ana-Luísa 😊 #ação @", "<USER> 😊 #ação @"),
+            ("a+b@exemplo.com https://youtube.com/@nome", "<EMAIL> <URL>"),
+        ]:
+            with self.subTest(raw=raw):
+                self.assertEqual(jobs.model_text(raw), expected)
+                self.assertEqual(jobs.model_text(expected), expected)
+
+    def test_export_filters_rows_only(self):
+        self.upload("id;texto;vazia\n1;;\n2; \u200b\u00a0\t;\n3;oi@João-123;\n4;0;\n")
+        job = self.execute([0], column=1)
+        self.assertEqual(job["stats"]["0"]["counts"]["empty"], 2)
+        self.assertEqual(job["total"], 4)
+        self.assertEqual(self.download(), [
+            ["id", "texto", "vazia", "text_normalized"],
+            ["3", "oi@João-123", "", "oi<USER>"],
+            ["4", "0", "", "0"],
+        ])
 
     def test_pause_resume_and_collision(self):
         self.upload("texto;text_normalized\n" + "@teste;original\n" * 1010)

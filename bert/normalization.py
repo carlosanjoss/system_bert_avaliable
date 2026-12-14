@@ -1,13 +1,10 @@
 """
 Normalização e anonimização de texto — Radar Ódio v0.1.
 
-CÓPIA VERBATIM do pré-processamento oficial em:
+Baseado no pré-processamento oficial em:
     Trabalho Radar Ódio/social_data_pipeline/services/text_normalization.py
 
-Mantido idêntico de propósito: os artefatos congelados do v0.1 foram
-treinados sobre este texto exato. Verificado por `verificar_normalizacao.py`
-contra os 408.227 `text_normalized` já existentes em
-`periodo_eleicoes_1_turno` — saída idêntica.
+A C0 amplia a cobertura de menções em relação ao treinamento v0.1.
 
 Aplica normalização Unicode NFC, unificação de quebras de linha, tabulações →
 espaço, colapso de espaços ASCII consecutivos e anonimização de URLs, e-mails,
@@ -73,7 +70,9 @@ _URL_RE = re.compile(
 )
 
 # 3. E-mails (aceita marcador já canonicalizado como primeiro caractere)
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_EMAIL_RE = re.compile(
+    r"(?<![@＠A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"
+)
 
 # 4. CPF (com ou sem máscara) — validado por dígitos verificadores
 _CPF_RE = re.compile(r"(?<![\d.])(\d{3}\.?\d{3}\.?\d{3}-?\d{2})(?![\d.])")
@@ -91,9 +90,12 @@ _PHONE_RE = re.compile(
     r"(?![\w@.])"
 )
 
-# 6. Menções de usuário (permite ponto interno, não consome pontuação final)
+# 6. No YouTube aparecem menções coladas, repetidas e com caracteres
+# invisíveis. URLs e e-mails já foram tratados. Preserve a pontuação final.
 _MENTION_RE = re.compile(
-    r"(?<![\w@.])@(?P<user>[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)(?![\w@])"
+    r"(?<![@＠])[@＠][@＠\u200b-\u200f\u2060\ufeff.·\-]*"
+    r"\w[\w\u0300-\u036f\u200b-\u200f\u2060\ufeff.·\-]*"
+    r"(?<![.·\-])"
 )
 
 # DDDs brasileiros oficialmente atribuídos.

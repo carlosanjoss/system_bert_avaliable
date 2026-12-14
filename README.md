@@ -50,7 +50,9 @@ O modo auto seleciona CUDA quando o PyTorch tem acesso à placa. RADAR_DEVICE=cp
 4. Acompanhe as linhas por segundo e a estimativa da camada após o primeiro lote. A pausa ocorre entre lotes. Em caso de reinício, abra **Histórico**, selecione o arquivo e retome. Execute uma análise por vez.
 5. Use **Baixar CSV** para receber os resultados concluídos. Para acrescentar outras camadas, volte ao mesmo arquivo pelo histórico. Um novo upload inicia uma análise independente.
 
-A saída mantém a ordem e os valores originais e usa UTF-8 com BOM e o separador detectado. Se houver conflito de nomes, a nova coluna recebe o prefixo radar_. Listas e detalhes são JSON. O CSV contém o texto original, inclusive dados pessoais e eventuais fórmulas. Importe como texto em planilhas se a origem for desconhecida.
+A saída exclui apenas as linhas sem texto normalizado, incluindo aquelas com somente espaços ou marcas invisíveis de formatação. O histórico mantém essas linhas na contagem de entradas. O CSV conserva todas as colunas e a ordem dos registros restantes, com UTF-8 com BOM e o separador detectado. Se houver conflito de nomes, a nova coluna recebe o prefixo radar_. Listas e detalhes são JSON. O CSV contém o texto original, inclusive dados pessoais e eventuais fórmulas. Importe como texto em planilhas se a origem for desconhecida.
+
+A C0 amplia a regra de menções do BERT v0.1. Reconhece nomes acentuados, hífens internos, arrobas repetidas e menções adjacentes, mesmo sem espaço antes da arroba. Por exemplo, `oi@João-123!` vira `oi<USER>!`. URLs e e-mails têm prioridade. Sem separador entre o nome e a palavra seguinte, a sequência inteira pode ser mascarada. Uma arroba isolada ou seguida de espaço é preservada. Apenas a coluna gerada passa por esse tratamento.
 
 ## Leitura dos resultados
 

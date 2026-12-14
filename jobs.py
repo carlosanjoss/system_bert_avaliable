@@ -1,4 +1,4 @@
-import codecs, csv, gc, io, json, sqlite3, time, traceback
+import codecs, csv, gc, io, json, re, sqlite3, time, traceback
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -100,6 +100,13 @@ def model_text(value):
     return engine.normalize_document(value) or ""
 
 
+_VISIBLE = re.compile(r"[^\s\u200b-\u200f\u2060\ufeff]")
+
+
+def empty_text(value):
+    return _VISIBLE.search(value or "") is None
+
+
 def legacy(job):
     return "1" in job["stats"] and "0" not in job["stats"]
 
@@ -130,7 +137,7 @@ def preview_page(db, job, start, column):
                 "cells": [v if len(v) <= 240 else v[:240] + "…" for v in values],
                 "original": values[column] if column is not None else None,
                 "normalized": text,
-                "empty": not (text or "").strip(),
+                "empty": empty_text(text),
             }
         )
     return {
@@ -189,7 +196,7 @@ def normalize_rows(db, j):
             norm = model_text(raw)
             counts[
                 "empty"
-                if not norm.strip()
+                if empty_text(norm)
                 else "changed"
                 if norm != raw
                 else "unchanged"
@@ -247,7 +254,7 @@ def process(db, j, l):
             model_text(json.loads(s)[j["column"]]).strip() if old_binary else s
             for _, s in rows
         ]
-        unique = list(dict.fromkeys(t for t in texts if t.strip()))
+        unique = list(dict.fromkeys(t for t in texts if not empty_text(t)))
         outputs = dict(zip(unique, predict(unique), strict=True)) if unique else {}
         now = datetime.now(timezone.utc).isoformat()
         for (idx, _), t in zip(rows, texts):
@@ -299,6 +306,8 @@ def export(uid):
         for original, norm, *layers in db.execute(
             "select original,norm,c1,c2,c3,c4 from items order by id"
         ):
+            if empty_text(norm):
+                continue
             data = {}
             for l in j["completed"]:
                 if l and layers[l - 1] is not None:

@@ -250,7 +250,7 @@ function NormalizationStats({ stat }) {
   const entries = [
     ["changed", "Modificados"],
     ["unchanged", "Inalterados"],
-    ["empty", "Sem texto"],
+    ["empty", "Sem texto · fora do CSV"],
     ["USER", "Menções"],
     ["URL", "Links"],
     ["EMAIL", "E-mails"],
@@ -722,8 +722,12 @@ function Workspace({ user, setAuth }) {
                       ? done.length +
                         " de " +
                         layerCount +
-                        " camadas concluídas. Os resultados ficam salvos no histórico."
-                      : "As colunas originais serão preservadas no CSV."}
+                        " camadas concluídas. " +
+                        (done.includes(0)
+                          ? num(j.total - (j.stats["0"].counts.empty || 0)) +
+                            " linhas com texto no CSV."
+                          : "Os resultados ficam salvos no histórico.")
+                      : "O CSV mantém todas as colunas e exclui linhas sem texto após a C0."}
                   </p>
                 </div>
               )}

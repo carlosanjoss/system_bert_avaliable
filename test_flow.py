@@ -54,7 +54,7 @@ def download():
 before = download()
 start([2, 3, 4])
 wait("done")
-a, b, d = download()
+a, b = download()
 assert (
     a["id"] == "001"
     and a["status"] == "x"
@@ -71,5 +71,5 @@ assert (
     and not b["layer3_label"]
     and not b["multilabel_labels"]
 )
-assert d["radar_status"] == "empty" and not d["layer4_labels"]
+assert len(before) == 2
 print("OK", len(a))
