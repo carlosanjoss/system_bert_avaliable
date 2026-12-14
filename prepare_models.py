@@ -14,6 +14,8 @@ from bert import config
 
 ROOT = Path(__file__).resolve().parent
 CHECKPOINT = Path(os.getenv("RADAR_CHECKPOINT_DIR", ROOT / "checkpoint"))
+C3_REPO = "Thraaxxxx/radarodio-v01-intensity-nli"
+C3_REVISION = "46ac846fd679aafade65ea12bec851b9c82517ab"
 C3_SHA256 = "1f6e6f75e3e38f8025e35ae9c6134b2fcf682c7107c8c58dedbd81ce291f1a8d"
 BERT_FILES = [
     "config.json",
@@ -52,7 +54,39 @@ def verify(path):
     return path
 
 
+def private_checkpoint(progress):
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import HfHubHTTPError, LocalTokenNotFoundError
+
+    progress("Baixando checkpoint v15 do Hugging Face")
+    try:
+        path = hf_hub_download(
+            repo_id=C3_REPO, filename="model.pt", revision=C3_REVISION, token=True
+        )
+    except LocalTokenNotFoundError:
+        raise RuntimeError(
+            f"Camada 3 privada. Configure HF_TOKEN com permissão de leitura de {C3_REPO}."
+        ) from None
+    except HfHubHTTPError as exc:
+        if getattr(exc.response, "status_code", None) in (401, 403, 404):
+            raise RuntimeError(
+                f"Sem acesso ao checkpoint v15. Confira o HF_TOKEN e a permissão de leitura de {C3_REPO}."
+            ) from None
+        raise RuntimeError(
+            "Falha no Hugging Face ao baixar a camada 3. Tente novamente."
+        ) from None
+    except Exception:
+        # Erros de transporte podem conter URLs assinadas. Não os grave nos jobs.
+        raise RuntimeError(
+            "Falha ao baixar a camada 3. Confira a conexão, o espaço em disco e o HF_TOKEN."
+        ) from None
+    progress("Verificando checkpoint v15")
+    return verify(Path(path))
+
+
 def checkpoint(progress, offline):
+    from huggingface_hub import try_to_load_from_cache
+
     local = CHECKPOINT / "model.pt"
     if local.is_file():
         return verify(local)
@@ -61,10 +95,19 @@ def checkpoint(progress, offline):
     with FileLock(str(target) + ".lock"):
         if target.is_file():
             return verify(target)
-        url = os.getenv("RADAR_C3_URL", "")
-        if offline or urlsplit(url).scheme != "https":
+        cached = try_to_load_from_cache(C3_REPO, "model.pt", revision=C3_REVISION)
+        if isinstance(cached, str):
+            return verify(Path(cached))
+        if offline:
             raise FileNotFoundError(
-                "Copie o checkpoint v15 para checkpoint/model.pt ou defina RADAR_C3_URL com uma URL HTTPS e habilite a rede."
+                "Camada 3 ausente. Desative HF_HUB_OFFLINE e configure HF_TOKEN ou copie checkpoint/model.pt."
+            )
+        url = os.getenv("RADAR_C3_URL", "").strip()
+        if not url:
+            return private_checkpoint(progress)
+        if urlsplit(url).scheme != "https":
+            raise ValueError(
+                "Use HTTPS em RADAR_C3_URL ou deixe a variável vazia para usar o Hugging Face."
             )
         progress("Baixando checkpoint v15")
         tmp = None

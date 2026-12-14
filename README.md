@@ -17,10 +17,20 @@ Os volumes dados e modelos preservam a conta, as análises e os downloads entre 
 ## Instalar os modelos
 
 - **Transferência com todos os modelos** — extraia Radar_modelos_v01.zip na raiz do projeto. Confira se existe checkpoint/model.pt e se as outras três pastas de revisão estão dentro de checkpoint/. O Docker monta essa pasta em modo de leitura. O pacote contém cerca de 7,1 GB de modelos e código de inferência. Só use cópias de procedência confiável.
-- **Clone do GitHub** — as camadas 1, 2 e 4 baixam os arquivos do Hugging Face na primeira utilização, nas revisões fixadas em bert/config.py e nli/config/camada4.json. Para usar a camada 3, copie o arquivo model.pt v15 para checkpoint/ ou defina RADAR_C3_URL no .env com um link HTTPS direto para o arquivo, por exemplo um ativo de uma Release autorizada. Sem esse arquivo, as outras camadas funcionam normalmente. A aplicação verifica o SHA-256 do checkpoint antes de carregá-lo.
+- **Clone do GitHub** — as camadas 1, 2 e 4 são públicas. A camada 3 usa o modelo privado [Thraaxxxx/radarodio-v01-intensity-nli](https://huggingface.co/Thraaxxxx/radarodio-v01-intensity-nli/tree/46ac846fd679aafade65ea12bec851b9c82517ab). Todas usam revisões fixas. O sistema baixa apenas os modelos necessários para as camadas selecionadas com textos elegíveis.
 - **Preparação antecipada** — use `docker compose run --rm radar python prepare_models.py 1 2 4` ou remova os números para preparar as quatro. Para bloquear downloads depois de preparar os modelos, defina HF_HUB_OFFLINE=1 no .env e rode `docker compose up -d`. Para iniciar uma imagem já construída sem atualizar dependências, use `docker compose up -d --no-build`.
 
 O carregador prioriza os pesos em checkpoint/, depois o cache persistente e por último o download. O código personalizado dos ensembles é executado localmente. As entradas do CSV permanecem na máquina. O SHA-256 de model.pt é `1f6e6f75e3e38f8025e35ae9c6134b2fcf682c7107c8c58dedbd81ce291f1a8d`.
+
+### Primeiro download da camada 3
+
+1. Em uma conta com acesso ao modelo, crie um [token do Hugging Face](https://huggingface.co/settings/tokens) com permissão de leitura limitada a esse repositório.
+2. Na pasta de compose.yaml, copie .env.example para .env se o arquivo ainda não existir. Preencha `HF_TOKEN`, mantenha `HF_HUB_OFFLINE=0` e deixe `RADAR_C3_URL` vazio.
+3. Execute `docker compose up -d --build` e selecione a camada 3 na interface. Para antecipar o download de 1,11 GB, execute `docker compose run --rm radar python prepare_models.py 3`.
+
+Depois da verificação de integridade, o modelo fica no volume modelos. Você pode remover o token do .env e executar `docker compose up -d` para recriar o serviço sem a credencial. Proteja o volume, pois o arquivo privado permanece disponível localmente. A autenticação do terminal do computador não é herdada pelo contêiner.
+
+Para usar um servidor alternativo, configure `RADAR_C3_URL` com uma URL HTTPS direta do mesmo arquivo. Essa opção substitui o download do Hub quando os pesos ainda não estão disponíveis. O token do Hub não é enviado pela aplicação a esse endereço.
 
 ## GPU NVIDIA
 
@@ -58,7 +68,7 @@ Com Python 3.11 e uv, o comando abaixo instala automaticamente as dependências 
 uv run --python 3.11 --with-requirements requirements.txt python app.py
 ```
 
-Na execução nativa, exporte as variáveis de ambiente no terminal. O arquivo .env é lido pelo Compose. Para materializar os quatro modelos em checkpoint/ a partir do cache ou dos downloads, execute `python export_models.py` em um ambiente com as dependências instaladas. O checkpoint da camada 3 precisa estar disponível localmente ou via URL.
+Na execução nativa, exporte HF_TOKEN no terminal ou use `hf auth login` com uma conta autorizada. O arquivo .env é lido pelo Compose. Para materializar os quatro modelos em checkpoint/ a partir do cache ou dos downloads, execute `python export_models.py` em um ambiente com as dependências instaladas.
 
 O teste `python test_flow.py` usa textos sintéticos, as quatro camadas e um banco temporário. O teste `node browser-test.cjs` requer Windows, Chrome, dependências Node e o ambiente Python em .venv.
 
