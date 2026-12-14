@@ -1,6 +1,8 @@
 # Radar Ódio
 
-Aplicação local de análise de CSV com React, Flask, SQLite, normalização C0 e quatro camadas de classificação. O código de inferência, o normalizador, as hipóteses e a configuração do checkpoint v15 estão neste repositório. Não é necessário clonar outro projeto.
+Aplicação de análise de CSV com React, Flask, SQLite, normalização C0 e quatro camadas de classificação. O código de inferência, o normalizador, as hipóteses e a configuração do checkpoint v15 estão neste repositório. Não é necessário clonar outro projeto.
+
+**Para implantar na nuvem**, siga [GPU NVIDIA](#gpu-nvidia). Para levar uma análise em andamento, leia também [Migrar o histórico](#migrar-o-histórico) antes de iniciar o serviço no destino. O GitHub contém o código. A conta, os CSVs, o progresso e os pesos ficam fora do Git.
 
 ## Iniciar com Docker
 
@@ -34,13 +36,65 @@ Para usar um servidor alternativo, configure `RADAR_C3_URL` com uma URL HTTPS di
 
 ## GPU NVIDIA
 
-A imagem padrão usa CPU. Em um host com NVIDIA, driver compatível com CUDA 13.2 e acesso à GPU habilitado no Docker, use
+A imagem padrão usa CPU. Para a nuvem, use uma máquina Linux com GPU NVIDIA, driver compatível com CUDA 13.2, Docker com acesso à GPU e Compose com suporte a `gpus: all`. Mantenha uma única instância da aplicação. Use armazenamento persistente para os volumes `dados` (conta, SQLite e progresso) e `modelos` (cache). Reserve espaço adicional para uploads temporários, resultados e backups.
+
+### Preparar o servidor
+
+Em uma instalação nova, execute em um terminal Linux com acesso ao repositório.
 
 ```sh
-docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+git clone https://github.com/carlosanjoss/system_bert_avaliable.git
+cd system_bert_avaliable
+cp -n .env.example .env
 ```
 
-O modo auto seleciona CUDA quando o PyTorch tem acesso à placa. RADAR_DEVICE=cpu força a CPU. RADAR_DEVICE=cuda sinaliza erro se a GPU estiver indisponível. Use os mesmos arquivos Compose nas operações seguintes. Para retornar à imagem CPU, execute novamente o comando de build padrão.
+Edite o arquivo `.env` no servidor. Use `RADAR_DEVICE=cuda` para que a inferência falhe explicitamente se a GPU estiver indisponível. Mantenha `HF_HUB_OFFLINE=0` para baixar os modelos sob demanda. Para usar C3 sem uma cópia local do checkpoint, configure `HF_TOKEN` conforme [Primeiro download da camada 3](#primeiro-download-da-camada-3). Guarde o token fora do Git.
+
+Valide a configuração, construa a imagem e teste uma operação na GPU antes de importar dados. O último comando deve imprimir o nome da placa e o valor 1.0.
+
+```sh
+docker compose -f compose.yaml -f compose.gpu.yaml config --quiet
+docker compose -f compose.yaml -f compose.gpu.yaml build radar
+docker compose -f compose.yaml -f compose.gpu.yaml run --rm -T radar python -c "import torch; print(torch.cuda.get_device_name(0), torch.ones(1, device='cuda').item())"
+```
+
+**Se for restaurar uma análise, faça a restauração agora**, antes de criar a conta ou iniciar o serviço. Em seguida, inicie a aplicação.
+
+```sh
+docker compose -f compose.yaml -f compose.gpu.yaml up -d --no-build
+docker compose -f compose.yaml -f compose.gpu.yaml ps
+```
+
+Use os dois arquivos Compose em todas as operações na GPU. Após atualizar o código, repita o build. O estado `healthy` verifica a API. Para validar a inferência, execute C1 em um CSV pequeno e acompanhe `nvidia-smi` no servidor. A C0 roda na CPU. As camadas C1 a C4 carregam os modelos conforme a demanda. Para voltar à CPU, ajuste `RADAR_DEVICE=cpu` e reconstrua com o Compose padrão.
+
+### Acesso remoto
+
+A aplicação publica a porta apenas em `127.0.0.1` e aceita os hosts `localhost` e `127.0.0.1`. Para acessar pelo seu computador, substitua o usuário e o servidor no comando abaixo e mantenha o terminal aberto.
+
+```sh
+ssh -N -L 8766:127.0.0.1:8765 usuario@servidor
+```
+
+Abra http://127.0.0.1:8766 e crie a conta da instalação ou entre com a conta restaurada. Se alterar `RADAR_PORT`, substitua 8765 no túnel. Para publicar em um domínio, a equipe precisa configurar o proxy HTTPS, o host aceito pela aplicação e os limites e tempos de envio de arquivos grandes. Mantenha o primeiro cadastro restrito ao administrador.
+
+### Migrar o histórico
+
+1. Na origem, pause a análise e aguarde a confirmação da pausa. Anote a camada e o número de linhas processadas. Aguarde também o fim de uploads e downloads. Pare o serviço da origem para copiar o SQLite sem gravações simultâneas.
+2. Na pasta do projeto de origem com Docker CPU, execute os comandos abaixo em **Bash ou Prompt de Comando do Windows (cmd.exe)**. A saída é binária. Escolha um nome de arquivo novo fora do repositório.
+
+```sh
+docker compose stop radar
+docker compose run --rm -T --no-deps radar tar -C /data -cf - . > ../radar-dados.tar
+```
+
+3. Transfira o arquivo por um canal privado, por exemplo SCP, para a pasta acima do repositório no servidor. Compare o SHA-256 na origem e no destino com `Get-FileHash ..\radar-dados.tar` no PowerShell ou `sha256sum ../radar-dados.tar` no Linux. O arquivo contém textos originais e o hash da senha. Proteja-o como o banco de produção.
+4. Na pasta do projeto no servidor GPU, após construir a imagem e com o serviço parado, restaure em um volume **vazio**. O comando interrompe a restauração se já houver arquivos no destino. Use somente um backup de origem confiável.
+
+```sh
+docker compose -f compose.yaml -f compose.gpu.yaml run --rm -T --no-deps radar sh -ec 'test -z "$(ls -A /data)" && tar -C /data -xf - --strip-components=1' < ../radar-dados.tar
+```
+
+5. Inicie o serviço conforme [Preparar o servidor](#preparar-o-servidor). Entre com a conta anterior, abra **Histórico** e confira a C0, a camada pausada e a contagem salva antes de retomar. O progresso é gravado por lote. Reenviar o CSV criaria outra análise. Mantenha a origem preservada até confirmar a retomada no servidor.
 
 ## Analisar um CSV
 
