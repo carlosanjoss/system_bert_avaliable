@@ -1,0 +1,20 @@
+services:
+  radar:
+    build: .
+    ports:
+      - "127.0.0.1:${RADAR_PORT:-8765}:8765"
+    environment:
+      RADAR_CHECKPOINT_DIR: /checkpoint
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+      HF_TOKEN: ${HF_TOKEN:-}
+      RADAR_C3_URL: ${RADAR_C3_URL:-}
+      RADAR_DEVICE: ${RADAR_DEVICE:-auto}
+    volumes:
+      - dados:/data
+      - modelos:/models
+      - ./checkpoint:/checkpoint:ro
+    restart: unless-stopped
+volumes:
+  dados:
+  modelos:
+

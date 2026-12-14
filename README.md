@@ -1,0 +1,67 @@
+# Radar Ódio
+
+Aplicação local de análise de CSV com React, Flask, SQLite e quatro camadas de classificação. O código de inferência, o normalizador, as hipóteses e a configuração do checkpoint v15 estão neste repositório. Não é necessário clonar outro projeto.
+
+## Iniciar com Docker
+
+Use Docker com contêineres Linux e Compose v2 ou mais recente. Na pasta com compose.yaml, execute
+
+```sh
+docker compose up -d --build
+```
+
+Acesse http://127.0.0.1:8765 e crie o usuário e a senha da instalação. A porta fica restrita à máquina local. O primeiro build precisa de internet para instalar as dependências. Para trocar a porta, copie .env.example para .env e ajuste RADAR_PORT.
+
+Os volumes dados e modelos preservam a conta, as análises e os downloads entre reinicializações. A instalação nativa usa uma base local separada. Para parar, use `docker compose down`. A opção `-v` apagaria os volumes. Para conferir o serviço, use `docker compose ps` e `docker compose logs -f radar`.
+
+## Instalar os modelos
+
+- **Transferência com todos os modelos** — extraia Radar_modelos_v01.zip na raiz do projeto. Confira se existe checkpoint/model.pt e se as outras três pastas de revisão estão dentro de checkpoint/. O Docker monta essa pasta em modo de leitura. O pacote contém cerca de 7,1 GB de modelos e código de inferência. Só use cópias de procedência confiável.
+- **Clone do GitHub** — as camadas 1, 2 e 4 baixam os arquivos do Hugging Face na primeira utilização, nas revisões fixadas em bert/config.py e nli/config/camada4.json. Para usar a camada 3, copie o arquivo model.pt v15 para checkpoint/ ou defina RADAR_C3_URL no .env com um link HTTPS direto para o arquivo, por exemplo um ativo de uma Release autorizada. Sem esse arquivo, as outras camadas funcionam normalmente. A aplicação verifica o SHA-256 do checkpoint antes de carregá-lo.
+- **Preparação antecipada** — use `docker compose run --rm radar python prepare_models.py 1 2 4` ou remova os números para preparar as quatro. Para bloquear downloads depois de preparar os modelos, defina HF_HUB_OFFLINE=1 no .env e rode `docker compose up -d`. Para iniciar uma imagem já construída sem atualizar dependências, use `docker compose up -d --no-build`.
+
+O carregador prioriza os pesos em checkpoint/, depois o cache persistente e por último o download. O código personalizado dos ensembles é executado localmente. As entradas do CSV permanecem na máquina. O SHA-256 de model.pt é `1f6e6f75e3e38f8025e35ae9c6134b2fcf682c7107c8c58dedbd81ce291f1a8d`.
+
+## GPU NVIDIA
+
+A imagem padrão usa CPU. Em um host com NVIDIA, driver compatível com CUDA 13.2 e acesso à GPU habilitado no Docker, use
+
+```sh
+docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+```
+
+O modo auto seleciona CUDA quando o PyTorch tem acesso à placa. RADAR_DEVICE=cpu força a CPU. RADAR_DEVICE=cuda sinaliza erro se a GPU estiver indisponível. Use os mesmos arquivos Compose nas operações seguintes. Para retornar à imagem CPU, execute novamente o comando de build padrão.
+
+## Analisar um CSV
+
+1. Envie um CSV com cabeçalhos únicos, até 512 MB por requisição. Use preferencialmente UTF-8. O importador também tenta Windows-1252 e detecta vírgula, ponto e vírgula, tabulação ou barra vertical no cabeçalho.
+2. Escolha a coluna e confira a prévia. Para trocar de coluna após iniciar, importe o arquivo como nova análise.
+3. Execute só a primeira camada ou marque as demais. Após a classificação binária, apenas os textos classificados como hate seguem para as etapas opcionais. Você pode executar 3 ou 4 sem executar 2.
+4. Acompanhe as linhas por segundo e a estimativa da camada após o primeiro lote. A pausa ocorre entre lotes. Em caso de reinício, abra **Histórico**, selecione o arquivo e retome. Execute uma análise por vez.
+5. Use **Baixar CSV** para receber os resultados concluídos. Para acrescentar outras camadas, volte ao mesmo arquivo pelo histórico. Um novo upload inicia uma análise independente.
+
+A saída mantém a ordem e os valores originais e usa UTF-8 com BOM e o separador detectado. Se houver conflito de nomes, a nova coluna recebe o prefixo radar_. Listas e detalhes são JSON. O CSV contém o texto original, inclusive dados pessoais e eventuais fórmulas. Importe como texto em planilhas se a origem for desconhecida.
+
+## Leitura dos resultados
+
+- C1 usa o ensemble binary do Radar Ódio v0.1. O percentual de hate exclui entradas sem texto após a normalização.
+- C2 usa o ensemble multilabel v0.1. Um texto pode ter vários tipos ou nenhum tipo acima do limiar.
+- C3 usa o checkpoint ordinal v15 do projeto NLI. PENDING requer revisão. CANDIDATE_AUTO é uma sugestão interna.
+- C4 usa NLI zero-shot com hipóteses v2. Há 20 pares por texto. Resultados experimentais podem conter abstenções em algumas dimensões. Consulte layer4_details.
+- Os percentuais de cada camada usam os textos avaliados nela. Os de C2 e C4 podem ultrapassar 100% quando somados. São distribuições das previsões. Medir acurácia ou F1 exige rótulos de referência.
+
+## Desenvolvimento e testes
+
+Com Python 3.11 e uv, o comando abaixo instala automaticamente as dependências no ambiente gerenciado e inicia a aplicação sem Docker. O frontend compilado está em static/. Para recompilá-lo, use Node.js 22 ou superior, `npm ci` e `npm run build`.
+
+```sh
+uv run --python 3.11 --with-requirements requirements.txt python app.py
+```
+
+Na execução nativa, exporte as variáveis de ambiente no terminal. O arquivo .env é lido pelo Compose. Para materializar os quatro modelos em checkpoint/ a partir do cache ou dos downloads, execute `python export_models.py` em um ambiente com as dependências instaladas. O checkpoint da camada 3 precisa estar disponível localmente ou via URL.
+
+O teste `python test_flow.py` usa textos sintéticos, as quatro camadas e um banco temporário. O teste `node browser-test.cjs` requer Windows, Chrome, dependências Node e o ambiente Python em .venv.
+
+## Arquivos privados
+
+O Git ignora os pesos, caches, logs, bancos, CSVs, arquivos ZIP e .env. A pasta data ou o volume dados contém o hash da senha, os textos originais e os resultados sem criptografia adicional. Restrinja o acesso a esses dados. Preserve o .gitignore e não envie o ZIP de modelos para o repositório. Para transferir o sistema sem os dados de pesquisa, utilize o código e somente a pasta checkpoint/ com os artefatos dos modelos.
