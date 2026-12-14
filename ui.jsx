@@ -22,16 +22,17 @@ import {
   Info,
 } from "lucide-react";
 import "./style.css";
+import CsvPreview from "./CsvPreview";
 
 const layers = [
-  "",
+  "Normalização e anonimização",
   "Detecção de ódio",
   "Tipos de ódio",
   "Intensidade",
   "Ambivalência discursiva",
 ];
 const desc = [
-  "",
+  "Cria text_normalized sem carregar modelos",
   "Classifica em hate ou não hate",
   "Identifica até 10 categorias por texto",
   "Estima o nível de N1 a N5 · Revisão humana",
@@ -80,24 +81,54 @@ const duration = (s) =>
         ? Math.floor(s / 60) + " min " + (s % 60) + " s"
         : Math.floor(s / 3600) + " h " + Math.floor((s % 3600) / 60) + " min";
 async function api(path, body, method) {
-  const file = body instanceof FormData;
   const r = await fetch("/api/" + path, {
     method: method || (body ? "POST" : "GET"),
     headers: {
       "X-Radar": "1",
-      ...(!file && body ? { "Content-Type": "application/json" } : {}),
+      ...(body ? { "Content-Type": "application/json" } : {}),
     },
-    body: file ? body : JSON.stringify(body),
+    body: JSON.stringify(body),
   });
   if (r.status === 401 && path !== "session") location.reload();
   if (!r.ok)
     throw Error(
       (await r.json().catch(() => ({}))).error ||
-        (r.status === 413
-          ? "Arquivo maior que 512 MB."
-          : "Não foi possível concluir a operação."),
+        "Não foi possível concluir a operação.",
     );
   return r.json();
+}
+function sendCsv(file, progress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const form = new FormData();
+    form.append("file", file);
+    xhr.open("POST", "/api/jobs");
+    xhr.setRequestHeader("X-Radar", "1");
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable)
+        progress(Math.floor((100 * event.loaded) / event.total));
+    };
+    xhr.upload.onload = () => progress(100);
+    xhr.onload = () => {
+      if (xhr.status === 401) location.reload();
+      if (xhr.status === 200 && xhr.response?.id) resolve(xhr.response);
+      else
+        reject(
+          Error(
+            xhr.response?.error ||
+              (xhr.status === 413
+                ? "O servidor recusou o tamanho do arquivo. Confira os limites do proxy."
+                : "Não foi possível importar o CSV."),
+          ),
+        );
+    };
+    xhr.onerror = () =>
+      reject(
+        Error("Conexão interrompida. Confira o servidor e o espaço em disco."),
+      );
+    xhr.send(form);
+  });
 }
 const Brand = () => (
   <div className="brand">
@@ -215,6 +246,48 @@ function Login({ setup, setAuth }) {
     </main>
   );
 }
+function NormalizationStats({ stat }) {
+  const entries = [
+    ["changed", "Modificados"],
+    ["unchanged", "Inalterados"],
+    ["empty", "Sem texto"],
+    ["USER", "Menções"],
+    ["URL", "Links"],
+    ["EMAIL", "E-mails"],
+    ["PHONE", "Telefones"],
+    ["ID", "CPFs"],
+  ];
+  return (
+    <article className="norm-stats">
+      <h3>C0 · {layers[0]}</h3>
+      <p>
+        {num(stat.n)} linhas processadas · Tempo ativo{" "}
+        {stat.seconds < 1 ? "< 1 s" : duration(Math.floor(stat.seconds))}
+      </p>
+      <div className="norm-groups">
+        {[entries.slice(0, 3), entries.slice(3)].map((group, i) => (
+          <div key={i}>
+            <strong>
+              {i ? "Marcadores inseridos" : "Situação das linhas"}
+            </strong>
+            <dl>
+              {group.map(([key, name]) => (
+                <div key={key}>
+                  <dt>{name}</dt>
+                  <dd>{num(stat.counts[key] || 0)}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </div>
+      <small>
+        As substituições incluem conversões de marcadores antigos. Uma linha
+        pode ter várias substituições.
+      </small>
+    </article>
+  );
+}
 function Stats({ job }) {
   return (
     <section className="panel metrics">
@@ -224,6 +297,7 @@ function Stats({ job }) {
       </h2>
       <div className="grid">
         {Object.entries(job.stats).map(([l, s]) => {
+          if (l === "0") return <NormalizationStats key={l} stat={s} />;
           const c = s.counts,
             base = s.n - (c.empty || 0),
             keys =
@@ -284,12 +358,15 @@ function Workspace({ user, setAuth }) {
   const [j, setJ] = useState(null),
     [history, list] = useState(null),
     [col, column] = useState(""),
-    [plan, select] = useState([1]),
+    [plan, select] = useState([0, 1]),
     [error, fail] = useState(""),
     [busy, set] = useState(false),
-    [stopping, stop] = useState(false);
+    [stopping, stop] = useState(false),
+    [sent, setSent] = useState(null);
   const running = j?.state === "running",
     done = j?.completed || [],
+    legacy = !!j?.stats["1"] && !j.stats["0"],
+    layerCount = legacy ? 4 : 5,
     path = "jobs/" + j?.id;
   async function act(fn) {
     fail("");
@@ -307,12 +384,25 @@ function Workspace({ user, setAuth }) {
     list(null);
     fail("");
     stop(false);
-    column(item?.column ?? "");
+    const suggested = item?.headers.findIndex(
+      (h) => h.trim().toLowerCase() === "texto",
+    );
+    column(item?.column ?? (suggested >= 0 ? suggested : ""));
     select(
       !item || item.state === "ready"
-        ? [1]
+        ? [0, 1]
         : item.plan.filter((l) => !item.completed.includes(l)),
     );
+  }
+  function toggleLayer(l) {
+    if (plan.includes(l)) {
+      select(plan.filter((n) => n !== l && (l !== 1 || n === 0)));
+    } else {
+      const next = new Set([...plan, l]);
+      if (l >= 2 && !done.includes(1)) next.add(1);
+      if (!legacy && !done.includes(0)) next.add(0);
+      select([...next].sort());
+    }
   }
   useEffect(() => {
     if (!running) return;
@@ -335,10 +425,16 @@ function Workspace({ user, setAuth }) {
     };
   }, [path, running]);
   function upload(f) {
-    if (!f || busy || j) return;
-    const form = new FormData();
-    form.append("file", f);
-    act(async () => open(await api("jobs", form)));
+    if (!f || busy || j || sent !== null) return;
+    if (!/\.csv$/i.test(f.name)) return fail("Selecione um arquivo CSV.");
+    setSent(0);
+    act(async () => {
+      try {
+        open(await sendCsv(f, setSent));
+      } finally {
+        setSent(null);
+      }
+    });
   }
   const count = j?.stats[j.layer]?.n || 0,
     pct = j?.eligible ? Math.floor((100 * count) / j.eligible) : 0;
@@ -417,14 +513,27 @@ function Workspace({ user, setAuth }) {
               >
                 <FileSpreadsheet />
                 <strong>{item.name}</strong>
-                {num(item.total)} linhas · {item.completed.length}/4 camadas{" "}
-                <span>{states[item.state]}</span>
+                {num(item.total)} linhas · {item.completed.length}/
+                {item.completed.includes(1) && !item.completed.includes(0)
+                  ? 4
+                  : 5}{" "}
+                camadas <span>{states[item.state]}</span>
                 <ChevronRight />
               </button>
             ))}
           </section>
         ) : (
           <>
+            {j && !running && (
+              <CsvPreview
+                key={j.id}
+                job={j}
+                column={col}
+                choose={column}
+                api={api}
+                num={num}
+              />
+            )}
             <div className="grid">
               <section className="panel">
                 <h2>
@@ -442,17 +551,37 @@ function Workspace({ user, setAuth }) {
                     <input
                       type="file"
                       accept=".csv"
-                      disabled={busy}
-                      onChange={(e) => upload(e.target.files[0])}
+                      disabled={busy || sent !== null}
+                      onChange={(e) => {
+                        upload(e.target.files[0]);
+                        e.target.value = "";
+                      }}
                     />
                     <UploadCloud />
-                    <strong>
-                      {busy ? "Importando…" : "Arraste seu arquivo CSV aqui"}
-                    </strong>
-                    <p>
-                      ou <u>selecione no computador</u>
-                    </p>
-                    <small>CSV de até 512 MB</small>
+                    {sent === null ? (
+                      <>
+                        <strong>Arraste seu arquivo CSV aqui</strong>
+                        <p>
+                          ou <u>selecione no computador</u>
+                        </p>
+                        <small>CSV sem limite fixo de tamanho</small>
+                      </>
+                    ) : (
+                      <>
+                        <strong role="status">
+                          {sent === 100
+                            ? "Importando registros…"
+                            : `Enviando arquivo · ${sent}%`}
+                        </strong>
+                        <progress
+                          style={{ width: "70%" }}
+                          aria-label="Envio do CSV"
+                          max={100}
+                          value={sent === 100 ? undefined : sent}
+                        />
+                        <small>Mantenha a página aberta até concluir.</small>
+                      </>
+                    )}
                   </label>
                 ) : (
                   <div className="file">
@@ -467,7 +596,7 @@ function Workspace({ user, setAuth }) {
                   </div>
                 )}
                 <label>
-                  Coluna de texto
+                  Coluna de origem
                   <select
                     disabled={!j || j.column !== null}
                     value={col}
@@ -485,52 +614,82 @@ function Workspace({ user, setAuth }) {
                     ))}
                   </select>
                 </label>
-                {col !== "" ? (
-                  <div className="preview">
-                    <small>Prévia da coluna</small>
-                    {j.preview.map((r, i) => (
-                      <div key={i}>{r[col] || "—"}</div>
-                    ))}
+                <p className="note">
+                  <Info />
+                  {!j
+                    ? "A primeira linha deve conter os nomes das colunas."
+                    : "As colunas originais permanecem no CSV. A normalização não garante anonimato completo."}
+                </p>
+                {j && !legacy && (
+                  <div className="auto-route">
+                    <strong>Entrada automática dos modelos</strong>
+                    <div>
+                      <span>
+                        {col === "" ? "Coluna de origem" : j.headers[col]}
+                      </span>
+                      <ArrowRight />
+                      <b>{j.normalized_header || "text_normalized"}</b>
+                    </div>
+                    <p>
+                      {done.includes(0)
+                        ? "C0 concluída. As próximas camadas reutilizam o texto salvo."
+                        : "A C0 prepara os textos e as camadas selecionadas continuam em sequência."}
+                    </p>
                   </div>
-                ) : (
-                  <p className="note">
-                    <Info />A primeira linha deve conter os nomes das colunas.
-                  </p>
                 )}
               </section>
               <section className="panel">
                 <h2>
                   <span>2</span>Camadas de análise
                 </h2>
-                {[1, 2, 3, 4].map((l) => (
+                {!legacy && !done.includes(0) && !running && (
+                  <div className="presets">
+                    <button
+                      aria-pressed={plan.length === 1 && plan.includes(0)}
+                      onClick={() => select([0])}
+                    >
+                      Só normalizar
+                    </button>
+                    <button
+                      aria-pressed={plan.length === 5}
+                      onClick={() => select([0, 1, 2, 3, 4])}
+                    >
+                      Todas as camadas
+                    </button>
+                  </div>
+                )}
+                {(legacy ? [1, 2, 3, 4] : [0, 1, 2, 3, 4]).map((l) => (
                   <button
                     key={l}
                     className="layer"
                     role="switch"
                     aria-checked={done.includes(l) || plan.includes(l)}
-                    disabled={l === 1 || running || done.includes(l)}
-                    onClick={() =>
-                      select(
-                        plan.includes(l)
-                          ? plan.filter((x) => x !== l)
-                          : [...plan, l],
-                      )
-                    }
+                    disabled={l === 0 || running || done.includes(l)}
+                    onClick={() => toggleLayer(l)}
                   >
                     <div>
                       <strong>
                         <span className="idx">C{l}</span>
                         {layers[l]}
                       </strong>
-                      <small>{desc[l]}</small>
+                      <small>
+                        {l === 0 && j?.normalized_header
+                          ? "Cria " +
+                            j.normalized_header +
+                            " sem carregar modelos"
+                          : desc[l]}
+                      </small>
                     </div>
                     {done.includes(l) ? <Check color="#12856c" /> : <i />}
                   </button>
                 ))}
                 <p className="note">
                   <Info />
-                  As camadas 2 a 4 analisam apenas os textos classificados como
-                  hate na camada 1.
+                  {legacy
+                    ? "Análise anterior à C0. A normalização original foi mantida. "
+                    : ""}
+                  Ativar C2, C3 ou C4 inclui a C1 automaticamente. Apenas textos
+                  classificados como hate seguem para essas camadas.
                 </p>
               </section>
             </div>
@@ -561,7 +720,9 @@ function Workspace({ user, setAuth }) {
                   <p>
                     {done.length
                       ? done.length +
-                        " de 4 camadas concluídas. Os resultados ficam salvos no histórico."
+                        " de " +
+                        layerCount +
+                        " camadas concluídas. Os resultados ficam salvos no histórico."
                       : "As colunas originais serão preservadas no CSV."}
                   </p>
                 </div>
@@ -588,7 +749,7 @@ function Workspace({ user, setAuth }) {
                       Baixar CSV
                     </a>
                   )}
-                  {done.length < 4 && (
+                  {done.length < layerCount && (
                     <button
                       disabled={!canStart}
                       className="primary"
@@ -601,14 +762,26 @@ function Workspace({ user, setAuth }) {
                       <Play />
                       {j?.state === "paused"
                         ? "Retomar análise"
-                        : done.length
-                          ? "Executar camadas"
-                          : "Iniciar análise"}
+                        : plan.length === 1 && plan[0] === 0
+                          ? "Normalizar CSV"
+                          : done.length
+                            ? "Executar camadas"
+                            : "Iniciar análise"}
                     </button>
                   )}
                 </div>
               )}
             </section>
+            {running && (
+              <CsvPreview
+                key={j.id}
+                job={j}
+                column={col}
+                choose={column}
+                api={api}
+                num={num}
+              />
+            )}
             {j?.error && <p role="alert">{j.error}</p>}
             {j && Object.keys(j.stats).length > 0 && <Stats job={j} />}
           </>

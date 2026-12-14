@@ -1,4 +1,4 @@
-import csv, json, os, re, secrets, threading, time
+import csv, json, os, re, secrets, sqlite3, sys, threading, time
 from contextlib import closing
 from flask import Flask, request, session, Response, send_from_directory, abort
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -8,7 +8,6 @@ app = Flask(__name__)
 app.config.update(
     SECRET_KEY=secrets.token_bytes(32),
     SESSION_COOKIE_SAMESITE="Strict",
-    MAX_CONTENT_LENGTH=512 * 1024**2,
     TRUSTED_HOSTS=["localhost", "127.0.0.1"],
 )
 account = jobs.DATA / "account.json"
@@ -104,8 +103,13 @@ def collection():
         (jobs.DATA / (uid + ".tmp.db")).replace(jobs.DATA / (uid + ".db"))
         return j
     except (ValueError, csv.Error) as e:
-        (jobs.DATA / (uid + ".tmp.db")).unlink(missing_ok=True)
         return {"error": str(e)}, 400
+    except (OSError, sqlite3.OperationalError):
+        return {
+            "error": "Falha ao gravar a análise. Confira o espaço livre em disco."
+        }, 507
+    finally:
+        (jobs.DATA / (uid + ".tmp.db")).unlink(missing_ok=True)
 
 
 @app.route("/api/jobs/<uid>", methods=["GET", "POST"])
@@ -118,6 +122,20 @@ def job(uid):
     with jobs.lock, closing(jobs.connect(uid)) as db:
         j = jobs.read(db)
         if request.method in ("GET", "HEAD"):
+            if "preview" in request.args:
+                start = request.args.get("preview", type=int)
+                column = request.args.get("column", type=int)
+                if start is None or not 1 <= start <= j["total"]:
+                    abort(400)
+                if "column" in request.args and (
+                    column is None
+                    or not 0 <= column < len(j["headers"])
+                    or j["column"] not in (None, column)
+                ):
+                    abort(400)
+                return jobs.preview_page(
+                    db, j, start, j["column"] if column is None else column
+                )
             if "csv" in request.args:
                 if not j["completed"]:
                     abort(400)
@@ -135,20 +153,29 @@ def job(uid):
             return j
         if jobs.active:
             return {"error": "Aguarde ou pause a análise em andamento."}, 409
-        column = form.get("column")
+        column = form.get("column", j["column"])
         if (
             type(column) != int
             or not 0 <= column < len(j["headers"])
             or j["column"] not in (None, column)
         ):
             return {"error": "Selecione uma coluna válida."}, 400
-        plan = [
-            l
-            for l in range(1, 5)
-            if l in form.get("layers", []) and l not in j["completed"]
-        ]
-        if not plan or 1 not in plan + j["completed"]:
-            return {"error": "Execute primeiro a camada 1."}, 400
+        requested = form.get("layers", [])
+        if not isinstance(requested, list) or any(
+            type(n) is not int or n not in range(5) for n in requested
+        ):
+            return {"error": "Camada inválida."}, 400
+        pending = set(requested).difference(j["completed"])
+        if pending and max(pending) >= 2 and 1 not in j["completed"]:
+            pending.add(1)
+        if jobs.legacy(j):
+            # Never overwrite inputs previously used for predictions.
+            pending.discard(0)
+        elif pending and 0 not in j["completed"]:
+            pending.add(0)
+        plan = sorted(pending)
+        if not plan:
+            return {"error": "Selecione uma camada ainda não concluída."}, 400
         j.update(
             column=column,
             state="running",
@@ -174,7 +201,8 @@ if __name__ == "__main__":
         app,
         host=os.getenv("RADAR_HOST", "127.0.0.1"),
         port=int(os.getenv("PORT", "8765")),
-        max_request_body_size=512 * 1024**2,
+        # Waitress exige um inteiro. Use a capacidade da plataforma.
+        max_request_body_size=sys.maxsize,
     )
 
     for path in jobs.DATA.glob("?" * 32 + ".db"):

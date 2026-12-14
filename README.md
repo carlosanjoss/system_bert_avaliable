@@ -1,6 +1,6 @@
 # Radar Ódio
 
-Aplicação local de análise de CSV com React, Flask, SQLite e quatro camadas de classificação. O código de inferência, o normalizador, as hipóteses e a configuração do checkpoint v15 estão neste repositório. Não é necessário clonar outro projeto.
+Aplicação local de análise de CSV com React, Flask, SQLite, normalização C0 e quatro camadas de classificação. O código de inferência, o normalizador, as hipóteses e a configuração do checkpoint v15 estão neste repositório. Não é necessário clonar outro projeto.
 
 ## Iniciar com Docker
 
@@ -44,9 +44,9 @@ O modo auto seleciona CUDA quando o PyTorch tem acesso à placa. RADAR_DEVICE=cp
 
 ## Analisar um CSV
 
-1. Envie um CSV com cabeçalhos únicos, até 512 MB por requisição. Use preferencialmente UTF-8. O importador também tenta Windows-1252 e detecta vírgula, ponto e vírgula, tabulação ou barra vertical no cabeçalho.
-2. Escolha a coluna e confira a prévia. Para trocar de coluna após iniciar, importe o arquivo como nova análise.
-3. Execute só a primeira camada ou marque as demais. Após a classificação binária, apenas os textos classificados como hate seguem para as etapas opcionais. Você pode executar 3 ou 4 sem executar 2.
+1. Envie um CSV com cabeçalhos únicos. Não há limite fixo de tamanho do arquivo na aplicação. Reserve espaço para os arquivos temporários, o SQLite e os resultados. Um proxy externo pode impor limites próprios. O percentual acompanha o envio. Mantenha a página aberta enquanto o sistema importa os registros. Use preferencialmente UTF-8. O importador também tenta Windows-1252 e detecta vírgula, ponto e vírgula, tabulação ou barra vertical no cabeçalho.
+2. Na prévia, clique no cabeçalho da coluna que deseja analisar ou use o seletor de texto. A tabela mostra seis linhas por página e coloca a coluna escolhida em destaque. Clique em uma célula destacada para comparar o original com o texto normalizado antes da tokenização. Linhas vazias após a normalização são ignoradas. O modelo pode truncar textos longos. A escolha vale para o arquivo inteiro e fica bloqueada após o início da análise.
+3. Se houver uma coluna chamada `texto`, ela vem pré-selecionada. Confira a origem na prévia. Use **Só normalizar** para exportar o CSV com `text_normalized` sem carregar modelos. Por padrão, C0 e C1 vêm ativadas. Use **Todas as camadas** ou escolha as etapas opcionais. A C0 fornece automaticamente a entrada das etapas seguintes, inclusive ao reabrir o histórico. C2, C3 e C4 incluem a C1 como pré-requisito e recebem apenas as linhas classificadas como hate.
 4. Acompanhe as linhas por segundo e a estimativa da camada após o primeiro lote. A pausa ocorre entre lotes. Em caso de reinício, abra **Histórico**, selecione o arquivo e retome. Execute uma análise por vez.
 5. Use **Baixar CSV** para receber os resultados concluídos. Para acrescentar outras camadas, volte ao mesmo arquivo pelo histórico. Um novo upload inicia uma análise independente.
 
@@ -54,6 +54,7 @@ A saída mantém a ordem e os valores originais e usa UTF-8 com BOM e o separado
 
 ## Leitura dos resultados
 
+- C0 usa `normalize_document` do BERT v0.1, preserva os espaços nas extremidades conforme a política e grava os resultados em lotes de mil registros. Cada linha é contada como vazia após normalização, modificada ou inalterada. Os totais de marcadores contam novas ocorrências de `<USER>`, `<URL>`, `<EMAIL>`, `<PHONE>` e `<ID>`, incluindo conversões de marcadores antigos. A regra não reconhece todas as formas de identificação e o CSV mantém os dados originais. Análises iniciadas na versão anterior à C0 preservam o processamento antigo, sem inventar métricas retroativas.
 - C1 usa o ensemble binary do Radar Ódio v0.1. O percentual de hate exclui entradas sem texto após a normalização.
 - C2 usa o ensemble multilabel v0.1. Um texto pode ter vários tipos ou nenhum tipo acima do limiar.
 - C3 usa o checkpoint ordinal v15 do projeto NLI. PENDING requer revisão. CANDIDATE_AUTO é uma sugestão interna.

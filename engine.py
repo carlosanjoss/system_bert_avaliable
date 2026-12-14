@@ -4,7 +4,7 @@ from bert.normalization import normalize_document
 
 TYPES = "ageism aporophobia body_shame capacitism lgbtphobia political racism religious_intolerance sexism xenophobia".split()
 FIELDS = {
-    1: "text_normalized binary_label binary_score hate_probability binary_original_content_tokens binary_truncated_policy_b binary_model_repo binary_model_revision status inferred_at".split(),
+    1: "binary_label binary_score hate_probability binary_original_content_tokens binary_truncated_policy_b binary_model_repo binary_model_revision status inferred_at".split(),
     2: [
         "multilabel_labels",
         *["score_" + c for c in TYPES],
@@ -48,7 +48,7 @@ def load(layer, progress=print):
     return lambda texts: model.predict(texts, 16)
 
 
-def result(layer, p, text, now):
+def result(layer, p, now):
     if layer <= 2:
         from bert import config as cfg
 
@@ -61,7 +61,6 @@ def result(layer, p, text, now):
         ]
         if layer == 1:
             values = [
-                text,
                 p["label"],
                 p["score"],
                 p["hate_probability"],

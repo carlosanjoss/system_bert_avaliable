@@ -1,0 +1,132 @@
+import csv
+import io
+import tempfile
+import time
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+import jobs
+from app import app
+
+
+class NormalizationTests(unittest.TestCase):
+    def setUp(self):
+        path = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(jobs, "DATA", Path(path)))
+        self.client = app.test_client()
+        with self.client.session_transaction() as session:
+            session["user"] = "test"
+
+    def upload(self, raw):
+        j = self.client.post(
+            "/api/jobs",
+            headers={"X-Radar": "1"},
+            data={"file": (io.BytesIO(raw.encode()), "teste.csv")},
+        ).json
+        self.uid = j["id"]
+        self.url = "/api/jobs/" + self.uid
+
+    def execute(self, layers, **kwargs):
+        r = self.client.post(
+            self.url, headers={"X-Radar": "1"}, json={"layers": layers, **kwargs}
+        )
+        self.assertEqual(r.status_code, 200, r.json)
+        for _ in range(500):
+            if not jobs.active:
+                break
+            time.sleep(0.01)
+        self.assertIsNone(jobs.active)
+        return self.client.get(self.url).json
+
+    def download(self):
+        content = self.client.get(self.url + "?csv").data.decode("utf-8-sig")
+        return list(csv.reader(io.StringIO(content, newline=""), delimiter=";"))
+
+    def test_exact_c0_and_automatic_model_input(self):
+        raw = "  @ana   https://example.com oi@example.org (11) 99999-0000 529.982.247-25 <URL>  "
+        self.upload("id;texto\n1;" + raw + "\n2;  \n3;Olá!\n")
+        with patch("jobs.engine.load", side_effect=AssertionError("model in C0")):
+            job = self.execute([0], column=1)
+        self.assertEqual(job["completed"], [0])
+        counts = job["stats"]["0"]["counts"]
+        self.assertEqual(
+            counts,
+            dict(
+                USER=1, URL=1, EMAIL=1, PHONE=1, ID=1, changed=1, empty=1, unchanged=1
+            ),
+        )
+        norm = " <USER> <URL> <EMAIL> <PHONE> <ID> <URL> "
+        self.assertEqual(
+            self.download(),
+            [
+                ["id", "texto", "text_normalized"],
+                ["1", raw, norm],
+                ["2", "  ", " "],
+                ["3", "Olá!", "Olá!"],
+            ],
+        )
+        received = {}
+
+        def fake_load(layer, progress):
+            def predict(texts):
+                received[layer] = texts
+                if layer == 1:
+                    return [{"label": "hate"}, {"label": "nao_hate"}]
+                return [{"labels": [], "decision": "EXPERIMENTAL", "details": {}}]
+
+            return predict
+
+        with (
+            patch(
+                "jobs.engine.normalize_document",
+                side_effect=AssertionError("duplicate C0"),
+            ),
+            patch("jobs.engine.load", fake_load),
+            patch("jobs.engine.result", return_value={}),
+        ):
+            self.assertEqual(
+                self.client.get(self.url + "?preview=1").json["rows"][0]["normalized"],
+                norm,
+            )
+            self.assertEqual(self.execute([2, 4])["completed"], [0, 1, 2, 4])
+        self.assertEqual(received, {1: [norm, "Olá!"], 2: [norm], 4: [norm]})
+        self.assertEqual(self.download()[0].count("text_normalized"), 1)
+
+    def test_pause_resume_and_collision(self):
+        self.upload("texto;text_normalized\n" + "@teste;original\n" * 1010)
+        real_save = jobs.save
+
+        def pause_on_save(db, j):
+            real_save(db, j)
+            if j["stats"].get("0", {}).get("n") == 1000:
+                jobs.pause.set()
+
+        with patch("jobs.save", pause_on_save):
+            self.assertEqual(self.execute([0], column=0)["state"], "paused")
+        with patch(
+            "jobs.engine.normalize_document", wraps=jobs.engine.normalize_document
+        ) as normalize:
+            j = self.execute([0])
+            self.assertEqual(normalize.call_count, 10)
+        self.assertEqual(j["stats"]["0"]["counts"]["USER"], 1010)
+        self.assertEqual(
+            self.download()[0], ["texto", "text_normalized", "radar_text_normalized"]
+        )
+
+    def test_legacy_export(self):
+        self.upload("id;texto\n1;  abc  ")
+        with closing(jobs.connect(self.uid)) as db:
+            j = jobs.read(db)
+            j.update(column=1, completed=[1], stats={"1": {"n": 1}}, state="done")
+            db.execute(
+                "update items set norm='abc',c1=?",
+                (jobs.dump({"text_normalized": "abc", "binary_label": "nao_hate"}),),
+            )
+            jobs.save(db, j)
+        self.assertEqual(self.download()[1][:4], ["1", "  abc  ", "abc", "nao_hate"])
+
+
+if __name__ == "__main__":
+    unittest.main()

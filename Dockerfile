@@ -2,7 +2,7 @@ FROM node:22-bookworm-slim AS frontend
 WORKDIR /build
 COPY package*.json ./
 RUN npm ci --no-audit --no-fund
-COPY ui.jsx style.css ./
+COPY ui.jsx CsvPreview.jsx style.css ./
 COPY static/index.html static/
 RUN npm run build
 

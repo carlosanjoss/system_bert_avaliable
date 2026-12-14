@@ -14,8 +14,9 @@ const server = require("node:child_process").spawn(
     const p = await browser.newPage({ viewport: { width: 1360, height: 850 } });
     p.on("pageerror", console.error);
     for (let i = 0; i < 60; i++) {
-      if (await fetch("http://127.0.0.1:18765/api/session").catch(() => null)) break;
-      await new Promise(resolve => setTimeout(resolve, 200));
+      if (await fetch("http://127.0.0.1:18765/api/session").catch(() => null))
+        break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
     }
     await p.goto("http://127.0.0.1:18765");
     const click = (name) => p.getByText(name, { exact: true }).first().click();
@@ -32,10 +33,65 @@ const server = require("node:child_process").spawn(
       name: "exemplo.csv",
       mimeType: "text/csv",
       buffer: Buffer.from(
-        "id;texto\n1;Bom dia pessoal!\n2;Odeio esses negros imundos",
+        process.env.PREVIEW_ONLY
+          ? "tipo;texto;canal;autor;data;id\ncanal;;Radar;;01/01;001\nvideo;Olá,  mundo!;Radar;Teste;02/01;002\n" +
+              "comentario;Exemplo de comentário para conferir a normalização do texto.;Radar;Ana;03/01;003\n".repeat(
+                6,
+              )
+          : "id;texto\n1;Bom dia pessoal!\n2;Odeio esses negros imundos",
       ),
     });
-    await p.selectOption("select", { label: "texto" });
+    await p
+      .locator("thead")
+      .getByRole("button", { name: "texto", exact: true })
+      .click();
+    await p
+      .locator(".inspect-text")
+      .nth(process.env.PREVIEW_ONLY ? 1 : 0)
+      .click();
+    await p.getByText("Após a normalização", { exact: true }).waitFor();
+    if ((await p.locator("select").inputValue()) !== "1")
+      throw Error("coluna incorreta");
+    if (process.env.PREVIEW_ONLY) {
+      await p.screenshot({ path: "preview-mobile.png", fullPage: true });
+      await p.setViewportSize({ width: 1360, height: 850 });
+      await p.screenshot({ path: "preview-desktop.png", fullPage: true });
+      await p.getByRole("button", { name: "Últimas linhas" }).click();
+      await p.getByText("Primeiras linhas").waitFor();
+      await p.getByRole("button", { name: "Linhas anteriores" }).click();
+      await p.getByText("Ignorada", { exact: true }).waitFor();
+      await click("Histórico");
+      await click("exemplo.csv");
+      await p.locator("thead").waitFor();
+      await click("Só normalizar");
+      await click("Normalizar CSV");
+      await p.locator(".norm-stats").waitFor();
+      await p.getByText("Salvo", { exact: true }).waitFor();
+      if (
+        !(await p.locator("thead .normalized-col").textContent()).includes(
+          "text_normalized",
+        )
+      )
+        throw Error("falta a coluna normalizada");
+      await p.screenshot({ path: "c0.png", fullPage: true });
+      const [csv] = await Promise.all([
+        p.waitForEvent("download"),
+        click("Baixar CSV"),
+      ]);
+      const header = fs.readFileSync(await csv.path(), "utf8").split("\n")[0];
+      if (
+        !header.includes("text_normalized") ||
+        header.includes("binary_label")
+      )
+        throw Error("exportação C0");
+      await p.getByRole("switch", { name: /Tipos de ódio/ }).click();
+      if (
+        !(await p.getByRole("switch", { name: /Detecção de ódio/ }).isChecked())
+      )
+        throw Error("C1 não selecionada");
+      console.log("preview OK");
+      return;
+    }
     await click("Iniciar análise");
     await p.getByText("Baixar CSV").waitFor({ timeout: 120000 });
     await click("Histórico");

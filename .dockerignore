@@ -2,6 +2,7 @@
 !Dockerfile
 !package*.json
 !ui.jsx
+!CsvPreview.jsx
 !style.css
 !static/
 !static/index.html
