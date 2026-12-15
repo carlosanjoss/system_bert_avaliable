@@ -83,7 +83,10 @@ class NormalizationTests(unittest.TestCase):
                 side_effect=AssertionError("duplicate C0"),
             ),
             patch("jobs.engine.load", fake_load),
-            patch("jobs.engine.result", return_value={}),
+            patch("jobs.engine.result", side_effect=lambda l, p, now: {
+                "multilabel_labels": ["political"],
+                "multilabel_below_threshold": True,
+            } if l == 2 else {}),
         ):
             self.assertEqual(
                 self.client.get(self.url + "?preview=1").json["rows"][0]["normalized"],
@@ -92,6 +95,35 @@ class NormalizationTests(unittest.TestCase):
             self.assertEqual(self.execute([2, 4])["completed"], [0, 1, 2, 4])
         self.assertEqual(received, {1: [norm, "Olá!"], 2: [norm], 4: [norm]})
         self.assertEqual(self.download()[0].count("text_normalized"), 1)
+
+    def test_multilabel_and_below_threshold(self):
+        self.upload("id;texto\n1;primeiro\n2;segundo\n3;terceiro\n")
+        meta = dict(original_content_tokens=1, truncated_policy_b=False)
+        scores = dict.fromkeys(jobs.engine.TYPES, 0.01)
+        def load(layer, progress):
+            if layer == 1:
+                return lambda texts: [
+                    dict(meta, label=label, score=0.9, hate_probability=prob)
+                    for label, prob in [("hate", 0.9), ("hate", 0.9), ("nao_hate", 0.1)]
+                ]
+            return lambda texts: [
+                dict(meta, labels=["racism", "sexism"], scores=dict(scores, racism=0.7, sexism=0.8)),
+                dict(meta, labels=[], scores=dict(scores, political=0.35)),
+            ]
+        with patch("jobs.engine.load", load):
+            job = self.execute([2], column=1)
+        stat = job["stats"]["2"]
+        self.assertEqual(set(stat["counts"]), set(jobs.engine.TYPES))
+        self.assertEqual(stat["below_threshold"], 1)
+        self.assertEqual(sum(stat["counts"].values()), 3)
+        head, first, second, third = self.download()
+        labels = head.index("multilabel_labels")
+        flag = head.index("multilabel_below_threshold")
+        self.assertEqual([r[flag] for r in (first, second, third)], ["False", "True", ""])
+        self.assertEqual(first[labels], '["racism", "sexism"]')
+        self.assertEqual(second[labels], '["political"]')
+        self.assertEqual(second[head.index("score_political")], "0.35")
+        self.assertEqual(third[labels], "")
 
     def test_mentions(self):
         for raw, expected in [

@@ -13,6 +13,7 @@ FIELDS = {
         "multilabel_model_repo",
         "multilabel_model_revision",
         "multilabel_inferred_at",
+        "multilabel_below_threshold",
     ],
     3: "layer3_label layer3_confidence layer3_probabilities layer3_decision layer3_protocol layer3_status layer3_inferred_at".split(),
     4: "layer4_labels layer4_details layer4_decision layer4_hypothesis_set layer4_model_revision layer4_status layer4_inferred_at".split(),
@@ -69,7 +70,11 @@ def result(layer, p, now):
                 now,
             ]
         else:
-            values = [p["labels"], *[p["scores"][c] for c in TYPES], *tail, now]
+            labels = p["labels"]
+            scores = p["scores"]
+            # Preserve every positive prediction. Break fallback ties in model order.
+            selected = labels or [max(TYPES, key=scores.__getitem__)]
+            values = [selected, *[scores[c] for c in TYPES], *tail, now, not labels]
     elif layer == 3:
         values = [
             p["label"],

@@ -34,7 +34,7 @@ const layers = [
 const desc = [
   "Cria text_normalized sem carregar modelos",
   "Classifica em hate ou não hate",
-  "Identifica até 10 categorias por texto",
+  "Avalia 10 categorias e permite múltiplos rótulos",
   "Estima o nível de N1 a N5 · Revisão humana",
   "Avalia 5 dimensões · Experimental",
 ];
@@ -52,7 +52,7 @@ const labels = {
   religious_intolerance: "Intolerância religiosa",
   sexism: "Sexismo",
   xenophobia: "Xenofobia",
-  none: "Sem rótulo positivo",
+  none: "Nenhuma dimensão ativa",
   authoritarianism: "Autoritarismo",
   dehumanization: "Desumanização",
   factualization: "Factualização",
@@ -306,7 +306,7 @@ function Stats({ job }) {
                 : l == 3
                   ? ["N1", "N2", "N3", "N4", "N5", "ABSTAIN"]
                   : Object.keys(c)
-                      .filter((k) => !k.startsWith("EXPERIMENTAL"))
+                      .filter((k) => !k.startsWith("EXPERIMENTAL") && !(l == 2 && k === "none"))
                       .sort((a, b) => c[b] - c[a]);
           return (
             <article key={l}>

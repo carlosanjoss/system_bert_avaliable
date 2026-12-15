@@ -268,13 +268,19 @@ def process(db, j, l):
                     (t, label == "hate", dump(data), idx),
                 )
             else:
-                if l == 3:
+                if l == 2:
+                    counts.update(data["multilabel_labels"])
+                    if data["multilabel_below_threshold"]:
+                        stat["below_threshold"] = stat.get("below_threshold", 0) + 1
+                    for k in engine.TYPES:
+                        counts[k] += 0
+                elif l == 3:
                     counts[p["label"]] += 1
                 else:
                     counts.update(p["labels"])
                     if not p["labels"]:
                         counts["none"] += 1
-                    for k in engine.TYPES if l == 2 else p["details"]:
+                    for k in p["details"]:
                         counts[k] += 0
                 if l >= 3:
                     counts[p["decision"]] += 1
