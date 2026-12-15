@@ -293,20 +293,67 @@ def process(db, j, l):
     return True
 
 
+def result_columns(j):
+    fields = ["text_normalized"] + [
+        f for l in sorted(j["completed"]) if l != 0 for f in engine.FIELDS[l]
+    ]
+    head = j["headers"].copy()
+    for f in fields:
+        while f in head:
+            f = "radar_" + f
+        head.append(f)
+    return head, fields
+
+
+def result_row(j, fields, original, norm, *layers):
+    data = {}
+    for l in j["completed"]:
+        if l and layers[l - 1] is not None:
+            data.update(json.loads(layers[l - 1]))
+    data["text_normalized"] = norm
+    return json.loads(original) + [
+        dump(value) if isinstance(value, (list, dict)) else value
+        for value in (data.get(f) for f in fields)
+    ]
+
+
+def result_page(db, j, start, backwards):
+    head, fields = result_columns(j)
+    # Seek by original row ID even when the CSV contains millions of records.
+    op, order = ("<=", "desc") if backwards else (">=", "asc")
+    db.create_function("has_text", 1, lambda s: not empty_text(s))
+    rows = []
+    for idx, *values in db.execute(
+        f"select id,original,norm,c1,c2,c3,c4 from items "
+        f"where id {op} ? and has_text(norm) order by id {order} limit 20",
+        (start,),
+    ):
+        cells = result_row(j, fields, *values)
+        rows.append({"id": idx, "cells": ["" if v is None else str(v) for v in cells]})
+    if backwards:
+        rows.reverse()
+    if not rows and start > 1 and not backwards:
+        return result_page(db, j, j["total"], True)
+    def adjacent(op, order, idx):
+        row = db.execute(
+            f"select id from items where id {op} ? and has_text(norm) order by id {order} limit 1",
+            (idx,),
+        ).fetchone()
+        return row[0] if row else None
+    return dict(
+        headers=head, fields=fields, rows=rows,
+        previous=adjacent("<", "desc", rows[0]["id"]) if rows else None,
+        next=adjacent(">", "asc", rows[-1]["id"]) if rows else None,
+    )
+
+
 def export(uid):
     with closing(connect(uid)) as db:
         db.execute("begin")
         j = read(db)
         buf = io.StringIO()
         writer = csv.writer(buf, delimiter=j["delimiter"])
-        fields = ["text_normalized"] + [
-            f for l in sorted(j["completed"]) if l != 0 for f in engine.FIELDS[l]
-        ]
-        head = j["headers"].copy()
-        for f in fields:
-            while f in head:
-                f = "radar_" + f
-            head.append(f)
+        head, fields = result_columns(j)
         writer.writerow(head)
         yield "\ufeff" + buf.getvalue()
         for original, norm, *layers in db.execute(
@@ -314,20 +361,7 @@ def export(uid):
         ):
             if empty_text(norm):
                 continue
-            data = {}
-            for l in j["completed"]:
-                if l and layers[l - 1] is not None:
-                    data.update(json.loads(layers[l - 1]))
-            data["text_normalized"] = norm
             buf.seek(0)
             buf.truncate()
-            writer.writerow(
-                json.loads(original)
-                + [
-                    dump(data[f])
-                    if isinstance(data.get(f), (list, dict))
-                    else data.get(f)
-                    for f in fields
-                ]
-            )
+            writer.writerow(result_row(j, fields, original, norm, *layers))
             yield buf.getvalue()

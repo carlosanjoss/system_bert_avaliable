@@ -119,6 +119,14 @@ def job(uid):
         or not (jobs.DATA / (uid + ".db")).exists()
     ):
         abort(404)
+    if request.method in ("GET", "HEAD") and "results" in request.args:
+        with closing(jobs.connect(uid)) as db:
+            db.execute("begin")
+            j = jobs.read(db)
+            start = request.args.get("results", type=int)
+            if not j["completed"] or start is None or not 1 <= start <= j["total"]:
+                abort(400)
+            return jobs.result_page(db, j, start, request.args.get("back") == "1")
     with jobs.lock, closing(jobs.connect(uid)) as db:
         j = jobs.read(db)
         if request.method in ("GET", "HEAD"):

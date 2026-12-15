@@ -124,6 +124,36 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(second[labels], '["political"]')
         self.assertEqual(second[head.index("score_political")], "0.35")
         self.assertEqual(third[labels], "")
+        page = self.client.get(self.url + "?results=1").json
+        self.assertEqual(page["headers"], head)
+        self.assertEqual([r["cells"] for r in page["rows"]], [first, second, third])
+
+    def test_results_navigation(self):
+        self.upload("texto;text_normalized\n" + "".join(
+            f"{'abc' if i % 2 else ''};{i}\n" for i in range(1, 84)
+        ))
+        url = self.url + "?results="
+        self.assertEqual(self.client.get(url + "1").status_code, 400)
+        self.execute([0], column=0)
+        for start in ("0", "invalid", "84"):
+            self.assertEqual(self.client.get(url + start).status_code, 400)
+        self.assertEqual(app.test_client().get(url + "1").status_code, 401)
+        first = self.client.get(url + "1").json
+        self.assertEqual(first["headers"][-1], "radar_text_normalized")
+        self.assertIsNone(first["previous"])
+        self.assertEqual(first["next"], 41)
+        second = self.client.get(url + "41").json
+        last = self.client.get(url + "81").json
+        self.assertIsNone(last["next"])
+        self.assertEqual(self.client.get(url + "39&back=1").json, first)
+        self.assertEqual(self.client.get(url + "40").json, second)
+        self.assertEqual([r["cells"] for p in [first, second, last] for r in p["rows"]],
+                         self.download()[1:])
+
+    def test_results_all_empty(self):
+        self.upload("id;texto\n1; \n2;\n")
+        self.execute([0], column=1)
+        self.assertEqual(self.client.get(self.url + "?results=2").json["rows"], [])
 
     def test_mentions(self):
         for raw, expected in [
