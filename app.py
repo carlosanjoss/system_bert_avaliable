@@ -8,7 +8,7 @@ app = Flask(__name__)
 app.config.update(
     SECRET_KEY=secrets.token_bytes(32),
     SESSION_COOKIE_SAMESITE="Strict",
-    TRUSTED_HOSTS=["localhost", "127.0.0.1"],
+    TRUSTED_HOSTS=["localhost", "127.0.0.1", "analise.radarodioinct.tech"],
 )
 account = jobs.DATA / "account.json"
 attempts = []
