@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from huggingface_hub.errors import LocalTokenNotFoundError
 import prepare_models as models
 
 
@@ -33,20 +32,25 @@ class CheckpointTests(unittest.TestCase):
     def get(self, offline=False):
         return models.checkpoint(lambda _: None, offline)
 
-    def test_private_revision(self):
+    def test_public_revision_without_token(self):
         self.assertEqual(self.get(), self.file)
         self.download.assert_called_once_with(
-            repo_id=models.C3_REPO,
-            revision=models.C3_REVISION,
+            repo_id="Thraaxxxx/radarodio-nli-camada3",
+            revision="48cef242b69b073c024b56797395ecc9e997a239",
             filename="model.pt",
-            token=True,
+            token=False,
         )
 
-    def test_missing_token(self):
-        self.download.side_effect = LocalTokenNotFoundError("sensitive")
-        with self.assertRaisesRegex(RuntimeError, "HF_TOKEN") as error:
+    def test_transport_error(self):
+        self.download.side_effect = OSError("sensitive")
+        with self.assertRaisesRegex(RuntimeError, "conexão") as error:
             self.get()
         self.assertNotIn("sensitive", str(error.exception))
+
+    def test_legacy_cache_offline(self):
+        self.cache.side_effect = [None, str(self.file)]
+        self.assertEqual(self.get(offline=True), self.file)
+        self.download.assert_not_called()
 
     def test_cache_without_token(self):
         self.cache.return_value = str(self.file)
