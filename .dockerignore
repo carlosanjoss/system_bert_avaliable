@@ -7,9 +7,13 @@
 !static/
 !static/index.html
 !requirements.txt
+!requirements-web.txt
+!remote_inference.py
+!csv_worker.py
 !app.py
 !engine.py
 !jobs.py
+!inference_history.py
 !prepare_models.py
 !bert/
 !bert/*.py

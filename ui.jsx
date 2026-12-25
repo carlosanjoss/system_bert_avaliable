@@ -11,6 +11,10 @@ import {
   Check,
   Play,
   Download,
+  Table2,
+  ChevronLeft,
+  ChevronsLeft,
+  ChevronsRight,
   Pause,
   ChartColumn,
   UserRound,
@@ -34,7 +38,7 @@ const layers = [
 const desc = [
   "Cria text_normalized sem carregar modelos",
   "Classifica em hate ou não hate",
-  "Identifica até 10 categorias por texto",
+  "Avalia 10 categorias e permite múltiplos rótulos",
   "Estima o nível de N1 a N5 · Revisão humana",
   "Avalia 5 dimensões · Experimental",
 ];
@@ -52,7 +56,7 @@ const labels = {
   religious_intolerance: "Intolerância religiosa",
   sexism: "Sexismo",
   xenophobia: "Xenofobia",
-  none: "Sem rótulo positivo",
+  none: "Nenhuma dimensão ativa",
   authoritarianism: "Autoritarismo",
   dehumanization: "Desumanização",
   factualization: "Factualização",
@@ -306,7 +310,7 @@ function Stats({ job }) {
                 : l == 3
                   ? ["N1", "N2", "N3", "N4", "N5", "ABSTAIN"]
                   : Object.keys(c)
-                      .filter((k) => !k.startsWith("EXPERIMENTAL"))
+                      .filter((k) => !k.startsWith("EXPERIMENTAL") && !(l == 2 && k === "none"))
                       .sort((a, b) => c[b] - c[a]);
           return (
             <article key={l}>
@@ -351,6 +355,107 @@ function Stats({ job }) {
           );
         })}
       </div>
+    </section>
+  );
+}
+function Results({ job, path }) {
+  const [cursor, go] = useState({ start: 1 });
+  const [page, setPage] = useState(null);
+  const [error, setError] = useState(false);
+  const [expanded, expand] = useState(null);
+  useEffect(() => {
+    let live = true;
+    setPage(null);
+    setError(false);
+    expand(null);
+    api(path + "?results=" + cursor.start + (cursor.back ? "&back=1" : ""))
+      .then(data => { if (live) setPage(data); })
+      .catch(() => { if (live) setError(true); });
+    return () => { live = false; };
+  }, [path, cursor]);
+  const priority = ["text_normalized", "binary_label", "hate_probability",
+    "multilabel_labels", "layer3_label", "layer4_labels"];
+  const order = page ? [...new Set([
+    job.column,
+    ...priority.filter(k => page.fields.includes(k))
+      .map(k => job.headers.length + page.fields.indexOf(k)),
+    ...page.fields.map((_, i) => job.headers.length + i),
+    ...job.headers.keys(),
+  ])] : [];
+  const rows = page?.rows;
+  return (
+    <section className="panel results" aria-label="Dados avaliados">
+      <div className="preview-head">
+        <h2><Table2 />Dados avaliados</h2>
+        <a className="primary" href={"/api/" + path + "?csv"}>
+          <Download />Baixar CSV
+        </a>
+      </div>
+      <p className="preview-help">
+        Camadas concluídas · {job.completed.map(l => "C" + l).join(", ")}
+        {page && " · " + num(page.headers.length) + " colunas"}
+        {" · "}O download inclui todas as páginas.
+      </p>
+      {error ? (
+        <p role="alert">Não foi possível carregar os resultados.{" "}
+          <button onClick={() => go({...cursor})}>Tentar novamente</button>
+        </p>
+      ) : !page ? <p role="status">Carregando resultados…</p>
+        : !rows.length ? <p>Não há linhas com texto para exibir.</p> : (
+        <>
+          <div className="preview-head results-tools">
+            <form onSubmit={event => {
+              event.preventDefault();
+              go({ start: Number(event.currentTarget.elements.line.value) });
+            }}>
+              <label>Ir à linha original
+                <input name="line" type="number" min="1" max={job.total} required
+                  placeholder={String(rows[0].id)} />
+              </label>
+              <button type="submit">Ir</button>
+            </form>
+            <div className="paging">
+              <span aria-live="polite">
+                Linhas {num(rows[0].id)}–{num(rows.at(-1).id)}
+              </span>
+              <button aria-label="Primeiros resultados" disabled={!page.previous}
+                onClick={() => go({start: 1})}><ChevronsLeft /></button>
+              <button aria-label="Resultados anteriores" disabled={!page.previous}
+                onClick={() => go({start: page.previous, back: true})}><ChevronLeft /></button>
+              <button aria-label="Próximos resultados" disabled={!page.next}
+                onClick={() => go({start: page.next})}><ChevronRight /></button>
+              <button aria-label="Últimos resultados" disabled={!page.next}
+                onClick={() => go({start: job.total, back: true})}><ChevronsRight /></button>
+            </div>
+          </div>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Tabela de resultados">
+            <table>
+              <thead><tr>
+                <th scope="col">Linha</th>
+                {order.map(i => <th key={i} scope="col"
+                  className={i >= job.headers.length ? "generated" : ""}>
+                  {page.headers[i]}
+                </th>)}
+              </tr></thead>
+              <tbody>
+                {rows.map(({id, cells}) => (
+                  <tr key={id} className={expanded === id ? "expanded" : ""}
+                    onClick={() => expand(expanded === id ? null : id)}>
+                    <th scope="row">
+                      <button aria-expanded={expanded === id} aria-label={"Detalhes da linha " + id}>
+                        <ChevronRight />{num(id)}
+                      </button>
+                    </th>
+                    {order.map(i => <td key={i}><span>{cells[i] || "—"}</span></td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="preview-help">Clique em uma linha para ler o conteúdo completo.
+            {" "}Role para o lado para ver as demais colunas. Linhas sem texto ficam fora da tabela.</p>
+        </>
+      )}
     </section>
   );
 }
@@ -747,12 +852,6 @@ function Workspace({ user, setAuth }) {
                 </button>
               ) : (
                 <div className="buttons">
-                  {done.length > 0 && (
-                    <a className="outline" href={"/api/" + path + "?csv"}>
-                      <Download />
-                      Baixar CSV
-                    </a>
-                  )}
                   {done.length < layerCount && (
                     <button
                       disabled={!canStart}
@@ -788,6 +887,9 @@ function Workspace({ user, setAuth }) {
             )}
             {j?.error && <p role="alert">{j.error}</p>}
             {j && Object.keys(j.stats).length > 0 && <Stats job={j} />}
+            {j && !running && done.length > 0 && (
+              <Results key={j.id + "-" + done.join("-")} job={j} path={path} />
+            )}
           </>
         )}
       </main>

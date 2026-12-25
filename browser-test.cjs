@@ -36,7 +36,7 @@ const server = require("node:child_process").spawn(
         process.env.PREVIEW_ONLY
           ? "tipo;texto;canal;autor;data;id\ncanal;;Radar;;01/01;001\nvideo;Olá,  mundo!;Radar;Teste;02/01;002\n" +
               "comentario;Exemplo de comentário para conferir a normalização do texto.;Radar;Ana;03/01;003\n".repeat(
-                6,
+                26,
               )
           : "id;texto\n1;Bom dia pessoal!\n2;Odeio esses negros imundos",
       ),
@@ -58,7 +58,7 @@ const server = require("node:child_process").spawn(
       await p.screenshot({ path: "preview-desktop.png", fullPage: true });
       await p.getByRole("button", { name: "Últimas linhas" }).click();
       await p.getByText("Primeiras linhas").waitFor();
-      await p.getByRole("button", { name: "Linhas anteriores" }).click();
+      await p.getByRole("button", { name: "Primeiras linhas" }).click();
       await p.getByText("Ignorada", { exact: true }).waitFor();
       await click("Histórico");
       await click("exemplo.csv");
@@ -74,6 +74,21 @@ const server = require("node:child_process").spawn(
       )
         throw Error("falta a coluna normalizada");
       await p.screenshot({ path: "c0.png", fullPage: true });
+      const results = p.locator(".results");
+      await results.getByRole("link", { name: "Baixar CSV" }).waitFor();
+      await results.locator("tbody tr").first().waitFor();
+      if (await results.locator("tbody tr").first().locator("td").nth(1).textContent() !== "Olá, mundo!")
+        throw Error("Texto normalizado incorreto");
+      await results.getByRole("button", { name: "Próximos resultados" }).click();
+      await results.getByText("Linhas 22–28").waitFor();
+      await results.getByRole("spinbutton").fill("2");
+      await results.getByRole("button", {name: "Ir", exact: true}).click();
+      await results.getByRole("button", {name: "Detalhes da linha 2", exact: true}).click();
+      await results.locator(".expanded").waitFor();
+      await p.setViewportSize({ width: 390, height: 844 });
+      if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth))
+        throw Error("Tabela excedeu a tela");
+      await p.setViewportSize({ width: 1360, height: 850 });
       const [csv] = await Promise.all([
         p.waitForEvent("download"),
         click("Baixar CSV"),

@@ -54,23 +54,19 @@ def verify(path):
     return path
 
 
-def private_checkpoint(progress):
+def download_checkpoint(progress):
     from huggingface_hub import hf_hub_download
-    from huggingface_hub.errors import HfHubHTTPError, LocalTokenNotFoundError
+    from huggingface_hub.errors import HfHubHTTPError
 
     progress("Baixando checkpoint v15 do Hugging Face")
     try:
         path = hf_hub_download(
-            repo_id=C3_REPO, filename="model.pt", revision=C3_REVISION, token=True
+            repo_id=C3_REPO, filename="model.pt", revision=C3_REVISION, token=False
         )
-    except LocalTokenNotFoundError:
-        raise RuntimeError(
-            f"Camada 3 privada. Configure HF_TOKEN com permissão de leitura de {C3_REPO}."
-        ) from None
     except HfHubHTTPError as exc:
         if getattr(exc.response, "status_code", None) in (401, 403, 404):
             raise RuntimeError(
-                f"Sem acesso ao checkpoint v15. Confira o HF_TOKEN e a permissão de leitura de {C3_REPO}."
+                f"Checkpoint v15 indisponível em {C3_REPO} na revisão {C3_REVISION}."
             ) from None
         raise RuntimeError(
             "Falha no Hugging Face ao baixar a camada 3. Tente novamente."
@@ -78,7 +74,7 @@ def private_checkpoint(progress):
     except Exception:
         # Erros de transporte podem conter URLs assinadas. Não os grave nos jobs.
         raise RuntimeError(
-            "Falha ao baixar a camada 3. Confira a conexão, o espaço em disco e o HF_TOKEN."
+            "Falha ao baixar a camada 3. Confira a conexão e o espaço em disco."
         ) from None
     progress("Verificando checkpoint v15")
     return verify(Path(path))
@@ -100,11 +96,11 @@ def checkpoint(progress, offline):
             return verify(Path(cached))
         if offline:
             raise FileNotFoundError(
-                "Camada 3 ausente. Desative HF_HUB_OFFLINE e configure HF_TOKEN ou copie checkpoint/model.pt."
+                "Camada 3 ausente. Desative HF_HUB_OFFLINE ou copie checkpoint/model.pt."
             )
         url = os.getenv("RADAR_C3_URL", "").strip()
         if not url:
-            return private_checkpoint(progress)
+            return download_checkpoint(progress)
         if urlsplit(url).scheme != "https":
             raise ValueError(
                 "Use HTTPS em RADAR_C3_URL ou deixe a variável vazia para usar o Hugging Face."

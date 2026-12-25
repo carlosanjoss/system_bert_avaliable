@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from huggingface_hub.errors import LocalTokenNotFoundError
 import prepare_models as models
 
 
@@ -33,18 +32,18 @@ class CheckpointTests(unittest.TestCase):
     def get(self, offline=False):
         return models.checkpoint(lambda _: None, offline)
 
-    def test_private_revision(self):
+    def test_public_revision_without_credentials(self):
         self.assertEqual(self.get(), self.file)
         self.download.assert_called_once_with(
             repo_id=models.C3_REPO,
             revision=models.C3_REVISION,
             filename="model.pt",
-            token=True,
+            token=False,
         )
 
-    def test_missing_token(self):
-        self.download.side_effect = LocalTokenNotFoundError("sensitive")
-        with self.assertRaisesRegex(RuntimeError, "HF_TOKEN") as error:
+    def test_download_error_omits_sensitive_details(self):
+        self.download.side_effect = OSError("sensitive")
+        with self.assertRaisesRegex(RuntimeError, "Falha ao baixar") as error:
             self.get()
         self.assertNotIn("sensitive", str(error.exception))
 

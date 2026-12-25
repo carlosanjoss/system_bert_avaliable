@@ -1,4 +1,7 @@
 import csv
+import json
+import httpx2 as httpx
+import inference_history
 import io
 import tempfile
 import time
@@ -82,8 +85,12 @@ class NormalizationTests(unittest.TestCase):
                 "jobs.engine.normalize_document",
                 side_effect=AssertionError("duplicate C0"),
             ),
-            patch("jobs.engine.load", fake_load),
-            patch("jobs.engine.result", return_value={}),
+            patch("remote_inference.predict", side_effect=lambda db, j, layer, texts, pause: fake_load(layer, None)(texts)),
+            patch("remote_inference.commit_batch"),
+            patch("jobs.engine.result", side_effect=lambda l, p, now: {
+                "multilabel_labels": ["political"],
+                "multilabel_below_threshold": True,
+            } if l == 2 else {}),
         ):
             self.assertEqual(
                 self.client.get(self.url + "?preview=1").json["rows"][0]["normalized"],
@@ -92,6 +99,87 @@ class NormalizationTests(unittest.TestCase):
             self.assertEqual(self.execute([2, 4])["completed"], [0, 1, 2, 4])
         self.assertEqual(received, {1: [norm, "Olá!"], 2: [norm], 4: [norm]})
         self.assertEqual(self.download()[0].count("text_normalized"), 1)
+
+    def test_history_retries_after_run_completes(self):
+        self.upload("id;texto\n1;teste\n")
+        with patch("remote_inference.predict", return_value=[{"label":"hate"}]), patch("remote_inference.commit_batch"), patch("jobs.engine.result", return_value={}):
+            job = self.execute([1], column=1)
+        self.assertEqual(job["state"], "done")
+        received = []
+        def reply(request):
+            received.append(json.loads(request.content))
+            return httpx.Response(503 if len(received) == 1 else 200, json={"saved": True, "id": received[-1]["id"]})
+        path = jobs.DATA / (self.uid + ".db")
+        with httpx.Client(base_url="https://history.invalid", transport=httpx.MockTransport(reply)) as client:
+            with self.assertRaises(httpx.HTTPStatusError):
+                inference_history.deliver(path, client)
+            inference_history.deliver(path, client)
+            inference_history.deliver(path, client)
+        self.assertEqual([e["state"] for e in received], ["running", "running", "done"])
+        self.assertEqual(received[0], received[1])
+        self.assertEqual(received[0]["runId"], received[2]["runId"])
+
+    def test_multilabel_and_below_threshold(self):
+        self.upload("id;texto\n1;primeiro\n2;segundo\n3;terceiro\n")
+        meta = dict(original_content_tokens=1, truncated_policy_b=False)
+        scores = dict.fromkeys(jobs.engine.TYPES, 0.01)
+        def load(layer, progress):
+            if layer == 1:
+                return lambda texts: [
+                    dict(meta, label=label, score=0.9, hate_probability=prob)
+                    for label, prob in [("hate", 0.9), ("hate", 0.9), ("nao_hate", 0.1)]
+                ]
+            return lambda texts: [
+                dict(meta, labels=["racism", "sexism"], scores=dict(scores, racism=0.7, sexism=0.8)),
+                dict(meta, labels=[], scores=dict(scores, political=0.35)),
+            ]
+        with (
+            patch("remote_inference.predict", side_effect=lambda db, job, layer, texts, pause: load(layer, None)(texts)),
+            patch("remote_inference.commit_batch"),
+        ):
+            job = self.execute([2], column=1)
+        stat = job["stats"]["2"]
+        self.assertEqual(set(stat["counts"]), set(jobs.engine.TYPES))
+        self.assertEqual(stat["below_threshold"], 1)
+        self.assertEqual(sum(stat["counts"].values()), 3)
+        head, first, second, third = self.download()
+        labels = head.index("multilabel_labels")
+        flag = head.index("multilabel_below_threshold")
+        self.assertEqual([r[flag] for r in (first, second, third)], ["False", "True", ""])
+        self.assertEqual(first[labels], '["racism", "sexism"]')
+        self.assertEqual(second[labels], '["political"]')
+        self.assertEqual(second[head.index("score_political")], "0.35")
+        self.assertEqual(third[labels], "")
+        page = self.client.get(self.url + "?results=1").json
+        self.assertEqual(page["headers"], head)
+        self.assertEqual([r["cells"] for r in page["rows"]], [first, second, third])
+
+    def test_results_navigation(self):
+        self.upload("texto;text_normalized\n" + "".join(
+            f"{'abc' if i % 2 else ''};{i}\n" for i in range(1, 84)
+        ))
+        url = self.url + "?results="
+        self.assertEqual(self.client.get(url + "1").status_code, 400)
+        self.execute([0], column=0)
+        for start in ("0", "invalid", "84"):
+            self.assertEqual(self.client.get(url + start).status_code, 400)
+        self.assertEqual(app.test_client().get(url + "1").status_code, 401)
+        first = self.client.get(url + "1").json
+        self.assertEqual(first["headers"][-1], "radar_text_normalized")
+        self.assertIsNone(first["previous"])
+        self.assertEqual(first["next"], 41)
+        second = self.client.get(url + "41").json
+        last = self.client.get(url + "81").json
+        self.assertIsNone(last["next"])
+        self.assertEqual(self.client.get(url + "39&back=1").json, first)
+        self.assertEqual(self.client.get(url + "40").json, second)
+        self.assertEqual([r["cells"] for p in [first, second, last] for r in p["rows"]],
+                         self.download()[1:])
+
+    def test_results_all_empty(self):
+        self.upload("id;texto\n1; \n2;\n")
+        self.execute([0], column=1)
+        self.assertEqual(self.client.get(self.url + "?results=2").json["rows"], [])
 
     def test_mentions(self):
         for raw, expected in [

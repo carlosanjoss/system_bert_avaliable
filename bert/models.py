@@ -54,6 +54,7 @@ class EnsembleClassifier:
         self.tokenizer = AutoTokenizer.from_pretrained(
             repo,
             local_files_only=True,
+            trust_remote_code=True,
             revision=revision,
             token=token,
         )
@@ -62,9 +63,9 @@ class EnsembleClassifier:
         self.model = AutoModelForSequenceClassification.from_pretrained(
             repo,
             local_files_only=True,
+            trust_remote_code=True,
             revision=revision,
             token=token,
-            trust_remote_code=True,
         )
         self.model.eval()
         self.model.to(device)

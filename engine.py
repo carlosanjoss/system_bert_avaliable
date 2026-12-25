@@ -13,6 +13,7 @@ FIELDS = {
         "multilabel_model_repo",
         "multilabel_model_revision",
         "multilabel_inferred_at",
+        "multilabel_below_threshold",
     ],
     3: "layer3_label layer3_confidence layer3_probabilities layer3_decision layer3_protocol layer3_status layer3_inferred_at".split(),
     4: "layer4_labels layer4_details layer4_decision layer4_hypothesis_set layer4_model_revision layer4_status layer4_inferred_at".split(),
@@ -20,23 +21,19 @@ FIELDS = {
 
 
 def load(layer, progress=print):
-    path = prepare(layer, progress)
-    progress("Carregando modelo")
     import torch
 
-    device = os.getenv("RADAR_DEVICE", "auto")
-    if device not in ("auto", "cpu", "cuda"):
-        raise ValueError("RADAR_DEVICE deve ser auto, cpu ou cuda.")
-    if device == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError(
-            "CUDA indisponível. Verifique o driver e a instalação do PyTorch."
-        )
+    device = "cuda"
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA indisponível no servidor de inferência.")
+    path = prepare(layer, progress)
+    progress("Carregando modelo")
     torch.set_num_threads(min(6, os.cpu_count() or 1))
     if layer <= 2:
-        from bert.models import EnsembleClassifier, resolve_device
+        from bert.models import EnsembleClassifier
 
         key = "BINARY" if layer == 1 else "MULTILABEL"
-        model = EnsembleClassifier(str(path), None, None, resolve_device(device), key)
+        model = EnsembleClassifier(str(path), None, None, device, key)
         return model.classify
     from nli.models import Layer3Model, Layer4Model
 
@@ -69,7 +66,11 @@ def result(layer, p, now):
                 now,
             ]
         else:
-            values = [p["labels"], *[p["scores"][c] for c in TYPES], *tail, now]
+            labels = p["labels"]
+            scores = p["scores"]
+            # Preserve every positive prediction. Break fallback ties in model order.
+            selected = labels or [max(TYPES, key=scores.__getitem__)]
+            values = [selected, *[scores[c] for c in TYPES], *tail, now, not labels]
     elif layer == 3:
         values = [
             p["label"],

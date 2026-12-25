@@ -3,13 +3,19 @@ from contextlib import closing
 from flask import Flask, request, session, Response, send_from_directory, abort
 from werkzeug.security import generate_password_hash, check_password_hash
 import jobs
+import uuid
+import inference_history
+import remote_inference
 
 app = Flask(__name__)
 app.config.update(
     SECRET_KEY=secrets.token_bytes(32),
     SESSION_COOKIE_SAMESITE="Strict",
-    TRUSTED_HOSTS=["localhost", "127.0.0.1"],
+    TRUSTED_HOSTS=["localhost", "127.0.0.1", "analise.radarodioinct.tech"],
 )
+if os.getenv("RADAR_CSV_PUBLIC_HOST"):
+    app.config["TRUSTED_HOSTS"].append(os.environ["RADAR_CSV_PUBLIC_HOST"])
+app.register_blueprint(remote_inference.api)
 account = jobs.DATA / "account.json"
 attempts = []
 
@@ -119,6 +125,14 @@ def job(uid):
         or not (jobs.DATA / (uid + ".db")).exists()
     ):
         abort(404)
+    if request.method in ("GET", "HEAD") and "results" in request.args:
+        with closing(jobs.connect(uid)) as db:
+            db.execute("begin")
+            j = jobs.read(db)
+            start = request.args.get("results", type=int)
+            if not j["completed"] or start is None or not 1 <= start <= j["total"]:
+                abort(400)
+            return jobs.result_page(db, j, start, request.args.get("back") == "1")
     with jobs.lock, closing(jobs.connect(uid)) as db:
         j = jobs.read(db)
         if request.method in ("GET", "HEAD"):
@@ -176,10 +190,15 @@ def job(uid):
         plan = sorted(pending)
         if not plan:
             return {"error": "Selecione uma camada ainda não concluída."}, 400
+        resume = remote_inference.unfinished(db, j.get("history_run"))
+        if resume and plan != [l for l in j["plan"] if l not in j["completed"]]:
+            return {"error": "Retome as camadas pendentes desta análise."}, 409
         j.update(
             column=column,
             state="running",
             plan=plan,
+            history_run=j["history_run"] if resume else str(uuid.uuid4()) if any(plan) else None,
+            history_state=None,
             layer=plan[0],
             phase="Preparando",
             eta=None,
@@ -208,8 +227,12 @@ if __name__ == "__main__":
     for path in jobs.DATA.glob("?" * 32 + ".db"):
         with closing(jobs.connect(path.stem)) as db:
             j = jobs.read(db)
-            if j["state"] == "running":
+            if j["state"] == "running" and remote_inference.unfinished(db, j.get("history_run")) and not jobs.active:
+                jobs.active = j["id"]
+                threading.Thread(target=jobs.run, args=(j["id"],), daemon=True).start()
+            elif j["state"] == "running":
                 j["state"] = "paused"
                 jobs.save(db, j)
 
+    threading.Thread(target=inference_history.publish, args=(jobs.DATA,), daemon=True).start()
     server.run()

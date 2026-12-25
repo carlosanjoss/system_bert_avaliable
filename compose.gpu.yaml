@@ -1,7 +1,4 @@
 services:
   radar:
     build:
-      args:
-        TORCH_BUILD: cu132
-    gpus: all
-
+      target: web
