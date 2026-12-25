@@ -14,8 +14,9 @@ from bert import config
 
 ROOT = Path(__file__).resolve().parent
 CHECKPOINT = Path(os.getenv("RADAR_CHECKPOINT_DIR", ROOT / "checkpoint"))
-C3_REPO = "Thraaxxxx/radarodio-v01-intensity-nli"
-C3_REVISION = "46ac846fd679aafade65ea12bec851b9c82517ab"
+C3_REPO = "Thraaxxxx/radarodio-nli-camada3"
+C3_REVISION = "48cef242b69b073c024b56797395ecc9e997a239"
+C3_LEGACY_CACHE = ("Thraaxxxx/radarodio-v01-intensity-nli", "46ac846fd679aafade65ea12bec851b9c82517ab")
 C3_SHA256 = "1f6e6f75e3e38f8025e35ae9c6134b2fcf682c7107c8c58dedbd81ce291f1a8d"
 BERT_FILES = [
     "config.json",
@@ -91,9 +92,10 @@ def checkpoint(progress, offline):
     with FileLock(str(target) + ".lock"):
         if target.is_file():
             return verify(target)
-        cached = try_to_load_from_cache(C3_REPO, "model.pt", revision=C3_REVISION)
-        if isinstance(cached, str):
-            return verify(Path(cached))
+        for repo, revision in ((C3_REPO, C3_REVISION), C3_LEGACY_CACHE):
+            cached = try_to_load_from_cache(repo, "model.pt", revision=revision)
+            if isinstance(cached, str):
+                return verify(Path(cached))
         if offline:
             raise FileNotFoundError(
                 "Camada 3 ausente. Desative HF_HUB_OFFLINE ou copie checkpoint/model.pt."
